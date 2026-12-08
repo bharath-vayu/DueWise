@@ -11,11 +11,14 @@ const busyEl = Object.assign(document.createElement('div'), { id: 'busy', hidden
 document.body.append(toastEl, busyEl);
 
 const wideQ = matchMedia('(min-width: 960px)');
-const ui = { locked: false, pinMode: false, err: '', sheet: null, sel: '', openCard: null, month: 0, bio: false, creating: false };
+const ui = { locked: false, pinMode: false, err: '', sheet: null, sel: '', openCard: null, month: 0, bio: !!window.PublicKeyCredential, creating: false };
 let pendingToken = null, toastTimer = 0, lastTotal = null, hiddenAt = 0, fails = 0, blockedUntil = 0;
 const logoOK = new Set(), logoBad = new Set();
 // Inside another page's frame (a preview), Google sign-in and file downloads are blocked by the browser.
 const framed = (() => { try { return window.top !== window; } catch (e) { return true; } })(), FRAMED = 'This only works when the app is opened at its own address, not inside a preview.';
+// On iPhone and iPad, Safari and the Home Screen icon keep separate storage, so an account made in one is not in the other.
+const iosTab = (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) && navigator.standalone !== true && !framed;
+const IOS_HINT = iosTab ? `<div class="box warn" style="margin-bottom:14px"><b class="hd">Add it to your Home Screen first</b><span>Tap Share, then Add to Home Screen, and create your account from the Duewise icon. Safari and the icon do not share data, so an account made here will not show up there.</span></div>` : '';
 
 // ---------- small helpers ----------
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -269,7 +272,7 @@ ${s.rateAuto ? '' : `<label><span>Rupees for one dollar</span><input class="rate
 function welcome() {
   const pod = (id, l, t, sz, rot) => `<div class="pod" style="left:${l}px;top:${t}px;width:${sz}px;height:${sz}px;border-radius:${Math.round(sz / 3)}px;transform:rotate(${rot}deg)">${tile({ serviceId: id, name: service(id).name })}</div>`;
   if (ui.creating) return `<div class="gate"><span class="brand">DUEWISE</span><form class="stack" data-form="profile" style="margin-top:36px">
-<h1 class="h1">Create your account</h1><p class="sub">The account lives on this device. The passcode is your backup for when Face ID is not available.</p>
+<h1 class="h1">Create your account</h1>${IOS_HINT}<p class="sub">The account lives on this device. The passcode is your backup for when Face ID is not available.</p>
 <label class="field">Your name<input name="name" required maxlength="40" autocomplete="given-name"></label>
 <label class="field">Passcode (4 to 8 digits)<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" required autocomplete="new-password"></label>
 <label class="field">Passcode again<input name="pin2" type="password" inputmode="numeric" pattern="[0-9]{4,8}" required autocomplete="new-password"></label>
@@ -279,7 +282,7 @@ ${ui.err ? `<span class="err" role="alert">${esc(ui.err)}</span>` : ''}
 <div class="pods" aria-hidden="true">${pod('netflix', 150, 16, 84, -14)}${pod('youtube', 208, 86, 116, 12)}${pod('claude', 44, 150, 98, -9)}${pod('spotify', 118, 216, 124, -4)}</div>
 <p style="text-align:center;font-size:17px;line-height:1.45;margin-bottom:8px">Find every subscription across your email and cards, and see what you pay each month.</p>
 <p class="sub" style="text-align:center;margin-bottom:20px">After the first sign-in, you unlock with Face ID.</p>
-${ui.err ? `<span class="err" role="alert" style="text-align:center;margin-bottom:10px">${esc(ui.err)}</span>` : ''}
+${ui.err ? `<span class="err" role="alert" style="text-align:center;margin-bottom:10px">${esc(ui.err)}</span>` : ''}${IOS_HINT}
 <div class="stack"><button class="btn" data-act="create">Create account</button><label class="btn ghost" style="cursor:pointer">Sign in with a backup file<input type="file" accept=".json,application/json" data-change="restore" hidden></label></div></div>`;
 }
 function lockScreen() {
@@ -414,7 +417,7 @@ const actions = {
   pinMode() { ui.pinMode = true; ui.err = ''; render(); },
   async faceOn() {
     try { st().lock.credId = await L.enroll(st().profile.name); st().lock.on = true; S.save(); ui.sheet = null; toast('Face ID is on.'); }
-    catch (e) { if (ui.sheet && ui.sheet.type === 'face') ui.sheet.err = 'Face ID could not be set up on this device. Your passcode still works.'; else toast('Face ID could not be set up on this device.'); }
+    catch (e) { const why = 'Face ID could not be set up' + (e && e.name ? ' (' + e.name + ')' : '') + '. Your passcode still works.'; if (ui.sheet && ui.sheet.type === 'face') ui.sheet.err = why; else toast(why); }
     render();
   },
   async lockToggle() {
@@ -508,7 +511,6 @@ if (auth && auth.token) pendingToken = auth.token;
 ui.locked = !!(st().profile && st().lock.on && !(auth && returning()));
 render();
 if (auth && auth.error) toast(auth.error);
-L.biometricsAvailable().then(ok => { ui.bio = ok; if (ok && !ui.sheet) render(); });
 if (ui.locked && st().lock.credId) tryFace(true);
 else if (st().profile && !ui.locked) afterUnlock();
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
