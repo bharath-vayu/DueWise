@@ -273,7 +273,7 @@ ${GOOGLE_CLIENT_ID ? '' : `<div><span class="k2"><span>Gmail connection</span><s
 <div><span>Sample data</span><button class="btn ghost small" data-act="${S.hasSample() ? 'sampleClear' : 'sample'}">${S.hasSample() ? 'Clear' : 'Load'}</button></div>
 <div><span class="k2"><span>Erase everything on this device</span><small>Subscriptions, accounts, passcode</small></span><button class="btn ghost small danger" data-act="sheet" data-sheet="erase">Erase</button></div>
 </div>
-<p class="sub">Everything is kept in this browser on this device. Nothing is uploaded, and no card numbers or bank passwords are ever asked for. To put it on your phone: open this page in Safari, tap Share, then Add to Home Screen.</p>
+<p class="sub">Everything is kept in this browser on this device. Nothing is uploaded, and no card numbers or bank passwords are ever asked for. To put it on your phone: open this page in Safari, tap Share, then Add to Home Screen. <a href="privacy.html"><u>Privacy</u></a> · <a href="terms.html"><u>Terms</u></a></p>
 </div></div>`;
 }
 
