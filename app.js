@@ -13,7 +13,7 @@ const busyEl = Object.assign(document.createElement('div'), { id: 'busy', hidden
 document.body.append(toastEl, busyEl);
 
 const wideQ = matchMedia('(min-width: 960px)');
-const ui = { locked: false, pinMode: false, err: '', sheet: null, sel: '', openCard: null, month: 0, smonth: 0, openSection: '', bio: false, creating: false };
+const ui = { locked: false, pinMode: false, err: '', sheet: null, sel: '', openCard: null, month: 0, smonth: 0, sview: 'card', openSection: '', openCardSp: '', openShop: '', menu: false, bio: false, creating: false };
 let pendingAuth = null, driveToken = null, syncTimer = 0, toastTimer = 0, lastTotal = null, hiddenAt = 0;
 const logoOK = new Set(), logoBad = new Set();
 // Inside another page's frame (a preview), Google sign-in and file downloads are blocked by the browser.
@@ -40,7 +40,7 @@ const ICON = {
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>', offers: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.3"/>',
   upcoming: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>', accounts: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/>',
   settings: '<path d="M4 6h8M20 6h-2M4 12h2M12 12h8M4 18h10M20 18h0"/><circle cx="15" cy="6" r="2.4"/><circle cx="9" cy="12" r="2.4"/><circle cx="17" cy="18" r="2.4"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>', theme: '<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>', theme: '<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>',
   lock: '<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/><path d="M12 14.5v2.5"/>', mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
   spending: '<path d="M5 8h14l-1 12H6z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>',
   file: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 13h6M9 17h6"/>', pen: '<path d="M4 20h4L19 9l-4-4L4 16z"/>'
@@ -79,6 +79,8 @@ function info(s) {
   else if (s.cycle !== 'monthly') cur += ' · ' + usd(monthly) + ' a month';
   return { days, due, tone, offer, cur };
 }
+
+const MENU = `<button class="icon-btn menu" data-act="menu" aria-label="Menu">${svg('menu')}</button>`;
 
 // ---------- gauge ----------
 function limitLook() {
@@ -127,9 +129,8 @@ function home(selId) {
   const subs = [...st().subs].sort((a, b) => (rank(a) - rank(b)) || ((a.nextBill || '9') < (b.nextBill || '9') ? -1 : 1));
   const dueNow = subs.filter(s => s.status === 'active' && s.nextBill === t0());
   return `<div class="screen"><div class="top">
-<div class="bar"><span class="title">Duewise</span><div class="bar" style="gap:0">
-<button class="icon-btn dim" data-act="theme" aria-label="${st().settings.theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}">${svg('theme')}</button>
-<a class="icon-btn" href="#/settings" aria-label="Settings">${svg('settings')}</a></div></div>
+<div class="bar"><span class="bar" style="gap:2px">${MENU}<span class="title">Duewise</span></span>
+<button class="icon-btn dim" data-act="theme" aria-label="${st().settings.theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}">${svg('theme')}</button></div>
 ${gauge()}
 <div class="two"><div class="cur"><span class="sym" aria-hidden="true">$</span><div><span>US dollars (${T.nUsd})</span><b>${usd(T.usd)}</b></div></div>
 <div class="cur"><span class="sym" aria-hidden="true">₹</span><div><span>Indian rupees (${T.nInr})</span><b>${inr(Math.round(T.inr * 100) / 100)} ${T.nInr ? `<small>≈ ${usd(S.toUsd(T.inr, 'INR'))}</small>` : ''}</b></div></div></div></div>
@@ -183,7 +184,7 @@ ${pays.slice(-4).reverse().map((p, k) => `<div><span class="k">${k ? 'Before tha
 // ---------- offers ----------
 function offers() {
   const list = S.activeOffers();
-  return `<div class="screen"><div class="plain-top"><h1 class="h1">Offers</h1><p class="sub">Deals these services emailed you in the last 30 days. Scan Gmail to refresh the list.</p></div><div class="pad">
+  return `<div class="screen"><div class="plain-top"><div class="bar" style="justify-content:flex-start;gap:2px">${MENU}<h1 class="h1">Offers</h1></div><p class="sub">Deals these services emailed you in the last 30 days. Scan Gmail to refresh the list.</p></div><div class="pad">
 ${list.length ? list.map(o => { const svc = service(o.serviceId), sub = st().subs.find(s => s.serviceId === o.serviceId); return `<div class="box offer">
 <div class="row-main">${tile(o)}<span class="row-name"><b>${esc(o.name)}</b><span class="due">${dShort(o.date)}${sub ? ' · you pay ' + money(sub.price, sub.currency) + ' / ' + D.CYCLES[sub.cycle].label : ''}</span></span></div>
 <b style="font-size:15px">${esc(o.title)}</b>${o.text ? `<span>${esc(o.text)}</span>` : ''}
@@ -195,19 +196,28 @@ ${list.length ? list.map(o => { const svc = service(o.serviceId), sub = st().sub
 // ---------- spending ----------
 function spendingScreen() {
   const t = t0(), base = D.addMonths(t.slice(0, 8) + '01', ui.smonth), dim = new Date(+base.slice(0, 4), +base.slice(5, 7), 0).getDate(), end = base.slice(0, 8) + String(dim).padStart(2, '0');
-  const sp = S.spending(base, end), top = sp.groups.length ? sp.groups[0].total : 0, amt = g => g.inr && !g.usd ? inr(Math.round(g.inr * 100) / 100) : (g.inr ? '≈ ' : '') + usd(g.total);
-  const groups = sp.groups.map(g => { const open = ui.openSection === g.name, first = g.items[0], svc = service(first.serviceId);
-    return `<div class="acct"><button class="acct-h" data-act="section" data-id="${esc(g.name)}" aria-expanded="${open}">${tile({ serviceId: first.serviceId, name: g.name, id: g.keys.length === 1 ? first.key : '' })}
-<span class="n"><b>${esc(g.name)}</b><span>${plural(g.items.length, 'purchase')}${g.inr && !g.usd ? ' · ≈ ' + usd(g.total) : ''}</span><span class="spbar"><i style="width:${top ? Math.max(3, Math.round(g.total / top * 100)) : 0}%"></i></span></span>
-<span class="t"><b>${amt(g)}</b><span>${open ? '▴' : '▾'}</span></span></button>
-${open ? `<div class="acct-b">${g.items.map(p => `<button class="buy" data-act="sheet" data-sheet="merchant" data-id="${esc(p.key)}"><span>${dShort(p.date)} · ${esc(p.name)}<small>${esc(p.card || p.srcLabel || '')}</small></span><b>${money(p.amount, p.currency)}</b></button>`).join('')}
-<div class="bar" style="justify-content:flex-start;padding-top:8px"><button class="btn ghost small" data-act="sheet" data-sheet="section" data-id="${esc(g.name)}">Rename this section</button></div></div>` : ''}</div>`; }).join('');
-  return `<div class="screen"><div class="top"><div class="bar"><div><span class="sub">Spending</span><h1 class="h1">${dt(base, { month: 'long' })}${base.slice(0, 4) !== t.slice(0, 4) ? ' ' + base.slice(0, 4) : ''}</h1></div>
+  const sp = S.spending(base, end), amt = g => g.inr && !g.usd ? inr(Math.round(g.inr * 100) / 100) : (g.inr ? '≈ ' : '') + usd(g.total), bar = (g, top) => `<span class="spbar"><i style="width:${top ? Math.max(3, Math.round(g.total / top * 100)) : 0}%"></i></span>`;
+  const buy = p => `<button class="buy" data-act="sheet" data-sheet="merchant" data-id="${esc(p.key)}"><span>${dShort(p.date)} · ${esc(p.name)}<small>${esc(p.card || p.srcLabel || '')}</small></span><b>${money(p.amount, p.currency)}</b></button>`;
+  let list = '';
+  if (ui.sview === 'shop') { const top = sp.groups.length ? sp.groups[0].total : 0;
+    list = sp.groups.map(g => { const open = ui.openSection === g.name, first = g.items[0];
+      return `<div class="acct"><button class="acct-h" data-act="section" data-id="${esc(g.name)}" aria-expanded="${open}">${tile({ serviceId: first.serviceId, name: g.name, id: g.keys.length === 1 ? first.key : '' })}
+<span class="n"><b>${esc(g.name)}</b><span>${plural(g.n, 'purchase')}${g.inr && !g.usd ? ' · ≈ ' + usd(g.total) : ''}</span>${bar(g, top)}</span><span class="t"><b>${amt(g)}</b><span>${open ? '▴' : '▾'}</span></span></button>
+${open ? `<div class="acct-b">${g.items.map(buy).join('')}<div class="bar" style="justify-content:flex-start;padding-top:8px"><button class="btn ghost small" data-act="sheet" data-sheet="section" data-id="${esc(g.name)}">Rename this section</button></div></div>` : ''}</div>`; }).join('');
+  } else { const top = sp.cards.length ? sp.cards[0].total : 0;
+    list = sp.cards.map(c => { const open = ui.openCardSp === c.id, stop = c.shops.length ? c.shops[0].total : 0;
+      return `<div class="acct"><button class="acct-h" data-act="spcard" data-id="${esc(c.id)}" aria-expanded="${open}"><span class="ic">${svg('accounts')}</span>
+<span class="n"><b>${esc(c.name)}</b><span>${plural(c.n, 'purchase')} at ${plural(c.shops.length, 'place')}${c.inr && !c.usd ? ' · ≈ ' + usd(c.total) : ''}</span>${bar(c, top)}</span><span class="t"><b>${amt(c)}</b><span>${open ? '▴' : '▾'}</span></span></button>
+${open ? `<div class="acct-b">${c.shops.map(sh => { const so = ui.openShop === c.id + '|' + sh.name; return `<button class="buy shop" data-act="spshop" data-id="${esc(c.id + '|' + sh.name)}" aria-expanded="${so}"><span><b>${esc(sh.name)}</b><small>${plural(sh.n, 'purchase')} ${so ? '▴' : '▾'}</small>${bar(sh, stop)}</span><b>${amt(sh)}</b></button>${so ? `<div class="buys">${sh.items.map(buy).join('')}</div>` : ''}`; }).join('')}</div>` : ''}</div>`; }).join('');
+  }
+  const seg = (k, label) => `<button class="${ui.sview === k ? 'on' : ''}" data-act="sview" data-id="${k}" aria-pressed="${ui.sview === k}">${label}</button>`;
+  return `<div class="screen"><div class="top"><div class="bar"><span class="bar" style="gap:2px">${MENU}<div><span class="sub">Spending</span><h1 class="h1">${dt(base, { month: 'long' })}${base.slice(0, 4) !== t.slice(0, 4) ? ' ' + base.slice(0, 4) : ''}</h1></div></span>
 <div class="bar" style="gap:6px"><button class="round" data-act="smonth" data-d="-1" aria-label="Previous month" ${ui.smonth <= -12 ? 'disabled' : ''}>&lsaquo;</button><button class="round" data-act="smonth" data-d="1" aria-label="Next month" ${ui.smonth >= 0 ? 'disabled' : ''}>&rsaquo;</button></div></div>
 <div class="two"><div class="stat"><span>Purchases in dollars</span><b>${usd(sp.usd)}</b></div><div class="stat"><span>Purchases in rupees</span><b>${inr(Math.round(sp.inr * 100) / 100)}</b>${sp.inr ? `<small>≈ ${usd(S.toUsd(sp.inr, 'INR'))}</small>` : ''}</div></div>
+<div class="seg" role="group" aria-label="Group purchases by">${seg('card', 'By card')}${seg('shop', 'By shop')}</div>
 <p class="sub">Subscriptions in the same month: ${usd(sp.subUsd)}${sp.subInr ? ' and ' + inr(Math.round(sp.subInr * 100) / 100) : ''}. They are not counted above.</p></div>
-<div class="pad">${groups || `<div class="empty"><b>No purchases found for this month</b><span class="muted">Purchases come from receipts and card alerts in your Gmail, and from statements you import. Subscriptions are kept on the home screen, not here.</span><button class="btn small" data-act="scan">Scan Gmail</button></div>`}
-${groups ? `<p class="sub">Tap a section to see its purchases. Tap a purchase to move that shop to another section. It stays there for future purchases.</p>` : ''}</div></div>`;
+<div class="pad">${list || `<div class="empty"><b>No purchases found for this month</b><span class="muted">Purchases come from receipts and card alerts in your Gmail, and from statements you import. Subscriptions are kept on the home screen, not here.</span><button class="btn small" data-act="scan">Scan Gmail</button></div>`}
+${list ? `<p class="sub">${ui.sview === 'shop' ? 'Biggest first. Tap a section to see its purchases. Tap a purchase to move that shop to another section. It stays there for future purchases.' : 'Biggest first. Tap a card to see where the money went, then a place to see each purchase. A card shows here when a receipt or a bank alert names it.'}</p>` : ''}</div></div>`;
 }
 
 // ---------- upcoming bills ----------
@@ -223,7 +233,7 @@ function upcomingScreen() {
     const note = s.status === 'trial' ? 'Trial ends, first charge' : b.days === 0 ? 'Bills today' : CYCLE[s.cycle] + (s.currency === 'INR' ? ' · ≈ ' + usd(S.toUsd(s.price, 'INR')) : '');
     const head = g && g !== last ? `<span class="label">${g}</span>` : ''; last = g;
     return `${head}<a class="bill" href="#/sub/${encodeURIComponent(s.id)}"><span class="d"><b>${+b.date.slice(8)}</b><small>${dt(b.date, { weekday: 'short' })}</small></span><span class="n"><b>${esc(s.name)}</b><span class="${tone}">${esc(note)}</span></span><span class="a ${tone}">${money(s.price, s.currency)}</span></a>`; }).join('');
-  return `<div class="screen"><div class="top"><div class="bar"><div><span class="sub">Upcoming bills</span><h1 class="h1">${dt(base, { month: 'long' })}${ui.month && base.slice(0, 4) !== t.slice(0, 4) ? ' ' + base.slice(0, 4) : ''}</h1></div>
+  return `<div class="screen"><div class="top"><div class="bar"><span class="bar" style="gap:2px">${MENU}<div><span class="sub">Upcoming bills</span><h1 class="h1">${dt(base, { month: 'long' })}${ui.month && base.slice(0, 4) !== t.slice(0, 4) ? ' ' + base.slice(0, 4) : ''}</h1></div></span>
 <div class="bar" style="gap:6px"><button class="round" data-act="month" data-d="-1" aria-label="Previous month" ${ui.month ? '' : 'disabled'}>&lsaquo;</button><button class="round" data-act="month" data-d="1" aria-label="Next month" ${ui.month >= 11 ? 'disabled' : ''}>&rsaquo;</button></div></div>
 <div class="two"><div class="stat"><span>${ui.month ? 'To pay' : 'Still to pay'} in dollars</span><b>${usd(du)}</b></div><div class="stat"><span>${ui.month ? 'To pay' : 'Still to pay'} in rupees</span><b>${inr(di)}</b></div></div>
 <div><div class="track" role="img" aria-label="${plural(bills.length, 'bill')} ${ui.month ? 'in this month' : 'still ahead this month'}"><span class="ln"></span>${ui.month ? '' : `<span class="dn" style="width:${nowX}%"></span>`}
@@ -248,7 +258,7 @@ function accounts() {
 ${open ? `<div class="acct-b">${g.subs.map(x => `<a href="#/sub/${encodeURIComponent(x.id)}"><span>${esc(x.name)} <small>${x.status === 'trial' ? 'trial' : D.CYCLES[x.cycle].label + 'ly'}${x.nextBill ? ' · next ' + dShort(x.nextBill) : ''}</small></span><b>${money(x.price, x.currency)}</b></a>`).join('') || '<small style="padding:8px 0">Nothing bills to this card yet.</small>'}
 ${g.card ? `<div class="bar" style="justify-content:flex-start;padding-top:6px"><button class="btn ghost small" data-act="sheet" data-sheet="import" data-id="${esc(g.label)}">Import a newer statement</button>${g.subs.length ? '' : `<button class="link" data-act="removeCard" data-id="${esc(g.label)}">Remove</button>`}</div>` : ''}</div>` : ''}</div>`;
   };
-  return `<div class="screen"><div class="plain-top"><div class="bar"><div><h1 class="h1">Accounts</h1><span class="sub">${plural(s.cards.length, 'card')} and ${plural(s.emails.length, 'inbox').replace('inboxs', 'inboxes')}${s.lastData ? ' · last checked ' + dShort(s.lastData) : ''}</span></div><button class="btn small" data-act="add">Add</button></div></div>
+  return `<div class="screen"><div class="plain-top"><div class="bar"><span class="bar" style="gap:2px;align-items:flex-start">${MENU}<div><h1 class="h1">Accounts</h1><span class="sub">${plural(s.cards.length, 'card')} and ${plural(s.emails.length, 'inbox').replace('inboxs', 'inboxes')}${s.lastData ? ' · last checked ' + dShort(s.lastData) : ''}</span></div></span><button class="btn small" data-act="add">Add</button></div></div>
 <div class="pad"><span class="label">Cards · tap one to see what's on it</span>
 ${groups.map(cardHtml).join('') || `<div class="empty"><span class="muted">No cards yet. Import a statement and the subscriptions on that card are listed here with the card's monthly total.</span><button class="btn small" data-act="sheet" data-sheet="import">Import a statement</button></div>`}
 <span class="label">Email inboxes · read-only</span>
@@ -262,7 +272,7 @@ function settings() {
   const s = st().settings, { T, limit, pct, ring } = limitLook(), on = v => `aria-checked="${v ? 'true' : 'false'}"`;
   return `<div class="screen"><div class="plain-top"><a class="back" href="#/">&larr; Home</a><h1 class="h1">Settings</h1><p class="sub">Monthly limit: the most you want to spend on subscriptions. The home circle changes color as you get close.</p></div>
 <div class="pad" style="gap:12px">
-<div class="kv"><div><span class="k2"><span>${esc(st().profile.name || 'Your account')}</span><small>${st().profile.google ? esc(st().profile.email) : 'Account on this device only'}</small></span><button class="btn ghost small" data-act="sheet" data-sheet="${st().profile.google ? 'signout' : 'erase'}">Log out</button></div>
+<div class="kv"><div><span class="k2"><button class="link" data-act="sheet" data-sheet="name" style="padding:0;min-height:0;text-align:left">${esc(st().profile.name || 'Add your name')}</button><small>${st().profile.google ? esc(st().profile.email) : 'Account on this device only'}</small></span><button class="btn ghost small" data-act="sheet" data-sheet="${st().profile.google ? 'signout' : 'erase'}">Log out</button></div>
 ${st().profile.google ? `<div><span class="k2"><span>Saved to your Google Drive</span><small>${st().updatedAt > st().syncedAt ? 'Changes on this device are waiting to sync' : st().syncedAt ? 'Last sync ' + new Date(st().syncedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Not synced yet'}</small></span><button class="btn ghost small" data-act="google">Sync now</button></div>`
     : GOOGLE_CLIENT_ID ? `<div><span class="k2"><span>Google account</span><small>Sign in to back up your data and use it on other devices</small></span><button class="btn ghost small" data-act="google">Sign in</button></div>` : ''}</div>
 <div class="limit"><div class="limit-row"><button class="round" data-act="limit" data-d="-10" aria-label="Lower the limit by 10 dollars">&minus;</button>
@@ -280,6 +290,7 @@ ${st().profile.google ? `<div><span class="k2"><span>Saved to your Google Drive<
 ${ui.bio && st().lock.on && !st().lock.credId ? `<div><span class="k2"><span>Face ID is not set up on this device</span><small>Right now it asks for your passcode</small></span><button class="btn ghost small" data-act="faceOn">Set up</button></div>` : ''}
 ${st().lock.on ? `<div><span class="k2"><span>Ask again after</span><small>How long the app can be closed before it locks</small></span><button class="btn ghost small" data-act="lockAfter">${GRACE[s.lockAfter] || GRACE[0]}</button></div>` : ''}
 <div><span>Passcode</span><button class="btn ghost small" data-act="sheet" data-sheet="pin">${st().lock.pinHash ? 'Change' : 'Set'}</button></div>
+${st().profile.google ? `<div><span class="k2"><span>Sync when the app opens</span><small>A quick check with Google in the background</small></span><button class="switch" role="switch" ${on(s.autoSync !== false)} data-act="flag" data-id="autoSync" aria-label="Sync when the app opens"></button></div>` : ''}
 <div><span>Alert me at 70%</span><button class="switch" role="switch" ${on(s.alert70)} data-act="flag" data-id="alert70" aria-label="Alert me at 70 percent"></button></div>
 <div><span>Alert me when I go over</span><button class="switch" role="switch" ${on(s.alertOver)} data-act="flag" data-id="alertOver" aria-label="Alert me when I go over"></button></div>
 </div>
@@ -314,7 +325,7 @@ ${ui.err ? `<span class="err" role="alert">${esc(ui.err)}</span>` : ''}
 <p style="text-align:center;font-size:17px;line-height:1.45;margin-bottom:8px">Find every subscription across your email and cards, and see what you pay each month.</p>
 <p class="sub" style="text-align:center;margin-bottom:20px">${installed ? 'After the first sign-in, you unlock with Face ID.' : 'Face ID unlock works once the app is on your Home Screen. In the browser it uses your passcode.'}</p>
 ${ui.err ? `<span class="err" role="alert" style="text-align:center;margin-bottom:10px">${esc(ui.err)}</span>` : ''}${IOS_HINT}
-<div class="stack">${GOOGLE_CLIENT_ID && !framed ? `<button class="btn" data-act="google">${GLOGO}Continue with Google</button><button class="btn ghost" data-act="create">Create account without Google</button>` : `<button class="btn" data-act="create">Create account</button>`}<label class="btn ghost" style="cursor:pointer">Sign in with a backup file<input type="file" accept=".json,application/json" data-change="restore" hidden></label></div></div>`;
+<div class="stack">${GOOGLE_CLIENT_ID && !framed ? `<button class="btn" data-act="google">${GLOGO}Sign in with Google</button><p class="sub" style="text-align:center;margin:-4px 0 2px">New or returning, same button. It creates your account the first time and brings your data back after that.</p><button class="btn ghost" data-act="create">Create an account on this device only</button>` : `<button class="btn" data-act="create">Create account</button>`}<label class="btn ghost" style="cursor:pointer">Restore from a backup file<input type="file" accept=".json,application/json" data-change="restore" hidden></label></div></div>`;
 }
 function lockScreen() {
   const face = ui.bio && st().lock.credId && !ui.pinMode;
@@ -367,6 +378,7 @@ ${err}<button class="btn" type="submit">Save and connect Gmail</button></form>`;
     body = `<form data-form="section"><h2>Rename ${esc(g.name)}</h2><p class="muted">Use a name you already have to combine sections. New purchases from ${g.keys.length === 1 ? 'this shop' : 'these ' + g.keys.length + ' shops'} go to the new name on their own.</p><label class="field">Section name<input name="name" required maxlength="40" list="sec-list" value="${esc(g.name)}" autocomplete="off"></label><datalist id="sec-list">${S.spending('0000-00-00', '9999-99-99').sections.map(n => `<option value="${esc(n)}">`).join('')}</datalist>${err}<button class="btn" type="submit">Save</button></form>`; }
   else if (sh.type === 'merchant') { const all = S.purchases().filter(p => p.key === sh.id), p = all[all.length - 1]; if (!p) return '';
     body = `<form data-form="merchant"><h2>${esc(p.name)}</h2><p class="muted">${plural(all.length, 'purchase')} found. Choose the section this shop belongs to. It is remembered for future purchases.</p><label class="field">Section<input name="name" required maxlength="40" list="sec-list" value="${esc(S.sectionOf(p))}" autocomplete="off"></label><datalist id="sec-list">${S.spending('0000-00-00', '9999-99-99').sections.map(n => `<option value="${esc(n)}">`).join('')}</datalist>${err}<button class="btn" type="submit">Save</button><button class="btn ghost danger" type="button" data-act="hideMerchant" data-id="${esc(p.key)}">Not a purchase, hide it</button></form>`; }
+  else if (sh.type === 'name') body = `<form data-form="name"><h2>Your name</h2><p class="muted">Shown in the menu and on the lock screen.</p><label class="field">Name<input name="name" required maxlength="40" value="${esc(st().profile.name || '')}" placeholder="${esc(st().profile.email || '')}" autocomplete="nickname"></label><button class="btn" type="submit">Save</button></form>`;
   else if (sh.type === 'setlock') body = `<form data-form="setlock"><h2>Lock Duewise on this device</h2><p class="muted">Choose a passcode. ${ui.bio ? 'Face ID is offered next, and the passcode is its backup.' : 'It is asked each time the app opens. Face ID works from the Home Screen icon.'}</p><label class="field">Passcode (4 to 8 digits)<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" required autocomplete="new-password"></label>${err}<button class="btn" type="submit">Save</button><button class="btn ghost" type="button" data-act="close">Not now</button></form>`;
   else if (sh.type === 'signout') body = `<h2>Log out?</h2><p class="muted">This removes Duewise data and the passcode from this device. Your data stays in your Google Drive and comes back when you sign in again.${st().updatedAt > st().syncedAt ? ' <b class="soon">You have changes that are not synced yet. Tap Sync now first or they are lost.</b>' : ''}</p><button class="btn danger ghost" data-act="erase">Log out</button><button class="btn ghost" data-act="close">Cancel</button>`;
   else if (sh.type === 'pin') body = `<form data-form="pin"><h2>Change passcode</h2><label class="field">Current passcode<input name="old" type="password" inputmode="numeric" required autocomplete="current-password"></label><label class="field">New passcode (4 to 8 digits)<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" required autocomplete="new-password"></label>${err}<button class="btn" type="submit">Save</button></form>`;
@@ -374,6 +386,16 @@ ${err}<button class="btn" type="submit">Save and connect Gmail</button></form>`;
 }
 
 // ---------- frame ----------
+// The menu behind the three lines: who is signed in, offers, settings.
+function drawer() {
+  if (!ui.menu) return ''; const p = st().profile, n = S.activeOffers().length, shown = p.name || p.email || 'Your account';
+  return `<div class="scrim left" data-scrim><aside class="drawer" role="dialog" aria-modal="true" aria-label="Menu">
+<div class="who"><span class="avatar" aria-hidden="true">${esc(shown.charAt(0).toUpperCase())}</span><div><b>${esc(shown)}</b><small>${p.google ? esc(p.email) : 'Account on this device only'}</small></div></div>
+<button class="link" data-act="sheet" data-sheet="name" style="align-self:flex-start">Change name</button>
+<nav><a href="#/offers">${svg('offers')}<span>Offers</span>${n ? `<b class="count">${n}</b>` : ''}</a><a href="#/accounts">${svg('accounts')}<span>Accounts and inboxes</span></a><a href="#/settings">${svg('settings')}<span>Settings</span></a>
+${p.google ? `<button data-act="google">${svg('upcoming')}<span>Sync now</span></button>` : ''}<button data-act="theme">${svg('theme')}<span>${st().settings.theme === 'light' ? 'Dark mode' : 'Light mode'}</span></button></nav>
+<button class="btn ghost danger" data-act="sheet" data-sheet="${p.google ? 'signout' : 'erase'}" style="margin-top:auto">Log out</button></aside></div>`;
+}
 function navBar(name) {
   const it = (k, href, label, extra = '') => `<a href="${href}" class="${name === k ? 'on' : ''}${extra}" aria-label="${label}"${name === k ? ' aria-current="page"' : ''}>${svg(k)}<span class="nl">${label.split(' ')[0]}</span>${k === 'offers' && S.activeOffers().length ? '<i class="badge"></i>' : ''}</a>`;   // on a phone Offers is reached from the home screen
   return `<div class="fade"></div><nav class="nav" aria-label="Sections">${it('home', '#/', 'Home')}${it('spending', '#/spending', 'Spending')}${it('offers', '#/offers', 'Offers', ' wide-only')}
@@ -392,7 +414,7 @@ ${wide ? `<aside class="side" aria-label="Subscription details">${picked ? detai
 function render() {
   document.documentElement.className = st().settings.theme === 'light' ? 'light' : '';
   const meta = document.querySelector('meta[name=theme-color]'); if (meta) meta.content = st().settings.theme === 'light' ? '#F5F5F7' : '#000000';
-  root.innerHTML = (!st().profile ? welcome() : ui.locked ? lockScreen() : appShell()) + sheet();
+  root.innerHTML = (!st().profile ? welcome() : ui.locked ? lockScreen() : appShell() + drawer()) + sheet();
   const el = root.querySelector('[data-total]');
   if (el) { const to = +el.dataset.total, from = lastTotal; lastTotal = to; if (from != null && from !== to && !matchMedia('(prefers-reduced-motion: reduce)').matches) countTo(el, from, to); }
   const af = root.querySelector('[autofocus]'); if (af) af.focus();
@@ -409,41 +431,57 @@ const stamp = () => { try { sessionStorage.setItem('subs.unlock', String(Date.no
 function unlocked() { ui.locked = false; ui.pinMode = false; ui.err = ''; if (st().lock.fails) { st().lock.fails = 0; st().lock.until = 0; S.save(false); } seen(); render(); afterUnlock(); }
 async function tryFace(quiet) { const ok = await L.verify(st().lock.credId); if (ok) unlocked(); else if (!quiet) { ui.err = 'Face ID did not go through. Try again or use your passcode.'; render(); } }
 function afterUnlock() {
-  if (pendingAuth) { const a = pendingAuth; pendingAuth = null; if (a.purpose === 'gmail') runScan(a.token); else runSignIn(a.token); }
+  if (pendingAuth) { const a = pendingAuth; pendingAuth = null; if (a.purpose === 'gmail') runScan(a.token); else runSignIn(a.token, a.quiet, a.mail); }
+  else autoSync();
   S.updateRate().then(ch => { if (ch && !ui.sheet) render(); });
   const { limit, pct } = limitLook(), s = st().settings;
   if (limit && s.alertDay !== t0()) { const msg = pct > 1 && s.alertOver ? 'You are over your monthly limit.' : pct >= 0.7 && pct <= 1 && s.alert70 ? 'You are at ' + Math.round(pct * 100) + '% of your monthly limit.' : ''; if (msg) { toast(msg); s.alertDay = t0(); S.save(); } }
 }
 // After "Continue with Google": find out who it is, fetch the copy in their Drive, join it with this device, save it back.
-async function runSignIn(token) {
-  busy('Signing in…');
+// A quick, silent round trip to Google when the app opens, so this device and the Drive copy agree without tapping anything.
+// At most once every 6 hours, or every 10 minutes while this device holds changes that are not saved yet. If Google wants the person
+// to do something, it fails quietly and the Sync now button is still there.
+function autoSync() {
+  const p = st().profile; if (!GOOGLE_CLIENT_ID || framed || !p || !p.google || st().settings.autoSync === false || !navigator.onLine) return;
+  let last = 0; try { last = +localStorage.getItem('subs.autosync') || 0; } catch (e) { return; }
+  if (Date.now() - last < (st().updatedAt > st().syncedAt ? 10 : 360) * 60000) return;
+  try { localStorage.setItem('subs.autosync', String(Date.now())); } catch (e) { return; }
+  stamp(); G.startAuth(GOOGLE_CLIENT_ID, p.email, 'signin', true);
+}
+async function runSignIn(token, quiet, mail) {
+  let okay = false;
+  if (!quiet) busy('Signing in…');
   try {
     const who = await Y.whoAmI(token), p = st().profile; if (!who.email) throw new Error('Google did not share your email address.');
     if (p && p.google && p.email !== who.email) throw new Error('This device is signed in as ' + p.email + '. Sign out first to use ' + who.email + '.');
     S.state.profile = { name: (p && p.name) || who.name, created: (p && p.created) || t0(), email: who.email, google: true };
-    busy('Getting your saved data…');
+    if (!quiet) busy('Getting your saved data…');
     const remote = await Y.pull(token), upload = S.applyRemote(remote.data);
     S.markSynced(upload || !remote.id ? await Y.push(token, S.syncData(), remote.id) : remote.id);
     driveToken = { token, at: Date.now() };
-    const n = st().subs.filter(x => !x.sample).length; toast('Signed in as ' + who.email + (n ? '. ' + plural(n, 'subscription') + ' in sync.' : '.'));
+    try { localStorage.setItem('subs.autosync', String(Date.now())); } catch (e) {}
+    const n = st().subs.filter(x => !x.sample).length; if (!quiet) toast('Signed in as ' + who.email + (n ? '. ' + plural(n, 'subscription') + ' in sync.' : '.'));
     if (!(p && p.google) && !st().lock.pinHash) ui.sheet = { type: 'setlock' };   // offered once, at the first sign-in
-  } catch (e) { toast(e && e.message ? e.message : 'Google sign-in failed.'); }
+    okay = true;
+  } catch (e) { if (!quiet) toast(e && e.message ? e.message : 'Google sign-in failed.'); }
   busy(''); render();
+  if (okay && mail) runScan(token, quiet, true);   // the same permission covers this account's mail, so read it now instead of asking again
 }
 // For the hour that Google's access lasts after signing in, later changes are saved to Drive on their own.
 S.setOnSave(() => { if (!driveToken || Date.now() - driveToken.at > 50 * 60000 || !st().profile || !st().profile.google) return; clearTimeout(syncTimer);
   syncTimer = setTimeout(async () => { try { S.markSynced(await Y.push(driveToken.token, S.syncData(), st().driveId)); if (!ui.sheet && route().name === 'home') render(); } catch (e) { driveToken = null; } }, 2500); });
-async function runScan(token) {
-  busy('Connecting to Gmail…');
+// quiet: no progress screen. chained: it follows a sign-in, so stay silent unless something was read.
+async function runScan(token, quiet, chained) {
+  if (!quiet) busy('Connecting to Gmail…');
   try {
     // An inbox read before under the current rules is only read from its last scan on; otherwise the full year.
     const sinceFor = em => { const a = st().emails.find(e => e.email === em); return a && a.rules === G.RULES && a.lastScan ? a.lastScan : ''; };
-    const { email, messages, full } = await G.scan(token, (d, n) => busy(d ? 'Reading emails… ' + d + ' of ' + n : 'Finding receipts and card alerts… ' + n), sinceFor);
+    const { email, messages, full } = await G.scan(token, (d, n) => { if (!quiet) busy(d ? 'Reading emails… ' + d + ' of ' + n : 'Finding receipts and card alerts… ' + n); }, sinceFor);
     const res = S.ingest(D.readEmails(messages));
     let acct = st().emails.find(e => e.email === email); if (!acct) st().emails.push(acct = { email });
     acct.lastScan = t0(); acct.rules = G.RULES; S.save();
-    toast(email + ': read ' + plural(messages.length, 'email') + (full ? ' from the last year' : ' since the last scan') + ', ' + plural(res.added, 'new subscription') + ' found');
-  } catch (e) { toast(e && e.message ? e.message : 'The Gmail scan failed.'); }
+    if (quiet ? res.added > 0 : !(chained && !messages.length)) toast(email + ': read ' + plural(messages.length, 'email') + (full ? ' from the last year' : ' since the last scan') + ', ' + plural(res.added, 'new subscription') + ' found');
+  } catch (e) { if (!quiet) toast(e && e.message ? e.message : 'The Gmail scan failed.'); }
   busy(''); render();
 }
 
@@ -453,7 +491,7 @@ const actions = {
   lockAfter() { const steps = [0, 15, 60, 480], k = st().settings; k.lockAfter = steps[(steps.indexOf(k.lockAfter || 0) + 1) % steps.length]; S.save(); render(); },
   theme() { st().settings.theme = st().settings.theme === 'light' ? 'dark' : 'light'; S.save(); render(); },
   add() { ui.sheet = { type: 'add' }; render(); },
-  sheet(el) { const type = el.dataset.sheet === 'pin' && !st().lock.pinHash ? 'setlock' : el.dataset.sheet; ui.sheet = { type, id: el.dataset.id || '' }; render(); },
+  sheet(el) { ui.menu = false; const type = el.dataset.sheet === 'pin' && !st().lock.pinHash ? 'setlock' : el.dataset.sheet; ui.sheet = { type, id: el.dataset.id || '' }; render(); },
   close() { ui.sheet = null; render(); },
   create() { ui.creating = true; ui.err = ''; render(); },
   createBack() { ui.creating = false; ui.err = ''; render(); },
@@ -466,6 +504,10 @@ const actions = {
   card(el) { ui.openCard = ui.openCard === el.dataset.id ? null : el.dataset.id; render(); },
   smonth(el) { ui.smonth = Math.max(-12, Math.min(0, ui.smonth + +el.dataset.d)); ui.openSection = ''; render(); },
   section(el) { ui.openSection = ui.openSection === el.dataset.id ? '' : el.dataset.id; render(); },
+  sview(el) { ui.sview = el.dataset.id === 'shop' ? 'shop' : 'card'; render(); },
+  spcard(el) { ui.openCardSp = ui.openCardSp === el.dataset.id ? '' : el.dataset.id; ui.openShop = ''; render(); },
+  spshop(el) { ui.openShop = ui.openShop === el.dataset.id ? '' : el.dataset.id; render(); },
+  menu() { ui.menu = !ui.menu; render(); },
   hideMerchant(el) { S.hideMerchant(el.dataset.id); ui.sheet = null; toast('Hidden from spending.'); render(); },
   month(el) { ui.month = Math.max(0, Math.min(11, ui.month + +el.dataset.d)); render(); },
   limit(el) { st().settings.limit = Math.max(0, st().settings.limit + +el.dataset.d); S.save(); render(); },
@@ -509,8 +551,9 @@ const forms = {
     lk.fails = (lk.fails || 0) + 1; if (lk.fails >= 5) lk.until = Date.now() + Math.min(30000 * Math.pow(2, lk.fails - 5), 3600000);   // 30s, 1m, 2m ... up to an hour
     S.save(false); ui.err = lk.fails >= 5 ? 'Wrong passcode. Too many tries, wait before the next one.' : 'Wrong passcode.'; render();
   },
-  section(fd) { const g = S.spending('0000-00-00', '9999-99-99').groups.find(x => x.name === ui.sheet.id), name = String(fd.get('name')).trim(); if (g && name) { S.setSection(g.keys, name); ui.openSection = name; } ui.sheet = null; render(); },
+  section(fd) { const g = S.spending('0000-00-00', '9999-99-99').groups.find(x => x.name === ui.sheet.id), name = String(fd.get('name')).trim(); if (g && name) { S.setSection(g.keys, name, g.name); ui.openSection = name; } ui.sheet = null; render(); },
   merchant(fd) { const name = String(fd.get('name')).trim(); if (name) { S.setSection([ui.sheet.id], name); ui.openSection = name; } ui.sheet = null; render(); },
+  name(fd) { const n = String(fd.get('name')).trim().slice(0, 40); if (n) { st().profile.name = n; S.save(); } ui.sheet = null; render(); },
   async setlock(fd) {
     const pin = String(fd.get('pin')); if (!/^\d{4,8}$/.test(pin)) { ui.sheet.err = 'The passcode must be 4 to 8 digits.'; return render(); }
     const h = await L.hashPin(pin); S.state.lock = { ...st().lock, on: true, pinHash: h.hash, pinSalt: h.salt }; S.save();
@@ -563,14 +606,14 @@ const changes = {
 };
 
 document.addEventListener('click', e => {
-  if (e.target.hasAttribute && e.target.hasAttribute('data-scrim')) { ui.sheet = null; render(); return; }
+  if (e.target.hasAttribute && e.target.hasAttribute('data-scrim')) { ui.sheet = null; ui.menu = false; render(); return; }
   const el = e.target.closest && e.target.closest('[data-act]'); if (!el || el.disabled) return;
   const fn = actions[el.dataset.act]; if (fn) { e.preventDefault(); fn(el); }
 });
 document.addEventListener('submit', e => { e.preventDefault(); const fn = forms[e.target.dataset.form]; if (fn) fn(new FormData(e.target)); });
 document.addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.change; if (k && changes[k]) changes[k](e.target); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && ui.sheet) { ui.sheet = null; render(); } });
-addEventListener('hashchange', () => { ui.sheet = null; render(); if (!(wideQ.matches && route().name === 'sub')) scrollTo(0, 0); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && (ui.sheet || ui.menu)) { ui.sheet = null; ui.menu = false; render(); } });
+addEventListener('hashchange', () => { ui.sheet = null; ui.menu = false; render(); if (!(wideQ.matches && route().name === 'sub')) scrollTo(0, 0); });
 wideQ.addEventListener('change', render);
 addEventListener('pagehide', () => { if (!ui.locked && st().profile) seen(); });
 document.addEventListener('visibilitychange', () => {
@@ -589,5 +632,5 @@ render();
 if (auth && auth.error) toast(auth.error);
 if (ui.locked && ui.bio && st().lock.credId) tryFace(true);
 else if (st().profile && !ui.locked) afterUnlock();
-else if (!st().profile && pendingAuth && pendingAuth.purpose === 'signin') { const a = pendingAuth; pendingAuth = null; runSignIn(a.token); }
+else if (!st().profile && pendingAuth && pendingAuth.purpose === 'signin') { const a = pendingAuth; pendingAuth = null; runSignIn(a.token, a.quiet, a.mail); }
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});

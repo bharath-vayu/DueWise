@@ -163,7 +163,7 @@ const RX = {
   cancel: /(subscription|membership|plan|account)[^.]{0,40}(cancel+ed|has ended|been cancel)|cancel+ation (is )?(confirm|complete|request)|sorry to see you go|you.ve cancel+ed/i,
   trial: /free trial|trial (ends|is ending|will end|expires|period)/i,
   price: /price (change|increase|update|is changing|will (change|increase))|new price|updating (our|your) (price|plan)/i,
-  receipt: /receipt|invoice|payment|charged|billed|renew|thank you for (your )?(order|purchase|subscri)|order confirm|subscription|membership|statement/i,
+  receipt: /receipt|invoice|payment|charged|billed|renew|thank you for (your )?(order|purchase|subscri)|\border\b|purchase|\btotal\b|subscription|membership|statement/i,
   notice: /shipped|shipping|delivered|out for delivery|arriving|on its way|on the way|tracking|refund|return|review|rate your/i,   // same order again, or money coming back
   strong: /receipt|invoice|payment (?:received|successful|confirm)|charged|billed|thank you for your (?:payment|purchase|order)/i
 };
@@ -174,6 +174,25 @@ const OFFER = {
   shop: /\border|shipp|deliver|\bcart\b|deals? of the day|shop now|\bitems?\b|\bproducts?\b|gift card|\bsale\b/i
 };
 export const offerLike = text => OFFER.deal.test(text) && OFFER.plan.test(text) && !OFFER.shop.test(text);
+// Which card paid, when the email says so: "Visa ending in 4821", "American Express •••• 1005", "card xx1234".
+const BRANDS = [[/american express|amex/i, 'Amex'], [/discover/i, 'Discover'], [/master ?card/i, 'Mastercard'], [/visa/i, 'Visa'], [/rupay/i, 'RuPay'], [/diners/i, 'Diners']];
+export function cardFrom(text, sender = '') {
+  text = String(text || ''); const m = text.match(/(?:ending(?: in| with)?:?\s*|(?:x{2,}|\*{2,}|•{2,}|\.{3,})[\s-]?)(\d{4})\b/i); if (!m) return '';
+  const near = text.slice(Math.max(0, m.index - 60), m.index + 12), b = BRANDS.find(x => x[0].test(near)) || BRANDS.find(x => x[0].test(sender));
+  const bank = /^[A-Za-z][A-Za-z &]{1,18}$/.test(sender.trim()) && !/alert|notif|reply|service/i.test(sender) ? sender.trim() : '';
+  return (b ? b[1] : bank || 'Card') + ' ending ' + m[1];
+}
+// A starting section for shops that are interchangeable, so groceries from different stores land together. Anything else keeps its own name.
+const SECTIONS = [
+  ['Groceries', /grocer|supermarket|\bmarket\b|kroger|publix|trader joe|whole foods|aldi\b|safeway|wegmans|sprouts|\bh-?e-?b\b|food lion|winn.?dixie|instacart|patel bro|fresh market|bigbasket|blinkit|zepto|d-?mart|more retail|reliance fresh/i],
+  ['Eating out', /doordash|uber ?eats|grubhub|swiggy|zomato|starbucks|mcdonald|chipotle|restaurant|pizza|\bcafe\b|dunkin|subway|taco bell|burger|chick-?fil|panera|kfc|domino|biryani|\bgrill\b|\bdiner\b|bakery/i],
+  ['Fuel and rides', /\buber\b|\blyft\b|\bola\b|rapido|shell|chevron|exxon|\bbp\b|sunoco|wawa|racetrac|\bfuel\b|\bgas\b|petrol|parking|sunpass|\btoll\b|e-?zpass|indian ?oil|hpcl|bpcl/i],
+  ['Travel', /airline|airways|frontier|delta air|united air|american air|southwest|spirit air|jetblue|indigo|air india|vistara|marriott|hilton|hyatt|airbnb|booking\.com|expedia|makemytrip|irctc|hotel|\bflight/i],
+  ['Bills and utilities', /electric|\bfpl\b|comcast|xfinity|at&t|verizon|t-?mobile|airtel|\bjio\b|vodafone|\bwater\b|utility|insurance|geico|progressive|state farm|internet|broadband|\brent\b/i],
+  ['Pharmacy and health', /\bcvs\b|walgreens|pharmacy|hospital|clinic|dental|medical|apollo|1mg|pharmeasy|netmeds/i]
+];
+export const suggestSection = name => { const hit = SECTIONS.find(x => x[1].test(String(name || ''))); return hit ? hit[0] : ''; };
+
 // A bank or card alert for one charge, such as "You made a $16.04 transaction with AMAZON PRIME" or
 // "Rs.299 spent on your card ending 1234 at HOTSTAR". Returns { amount, currency, merchant, last4 } or null.
 const ALERT = { is: /\b(transaction|purchase|spent|debited|charged|authori[sz]ation|has been used|you paid|paid)\b/i, not: /declin|refund|reversal|credited|payment (?:received|posted|scheduled)|thank you for your payment|autopay (?:is )?scheduled|statement is (?:ready|available)|\bOTP\b|one[- ]time (?:pass|code)/i,
@@ -200,7 +219,7 @@ export function readEmails(messages) {
     const known = findForEmail(domain, text);
     // Not from a subscription service: it may be the bank telling us about a charge. That is the real card amount, so it counts as card data.
     const alert = known ? null : parseAlert(text);
-    if (alert) { const sv = findByText(alert.merchant), mk = merchantKey(alert.merchant), card = alert.last4 ? 'Card ending ' + alert.last4 : (name || rootDomain(domain));
+    if (alert) { const sv = findByText(alert.merchant), mk = merchantKey(alert.merchant), card = cardFrom(text, name) || name || rootDomain(domain);
       items.push({ key: sv ? sv.id : 'm:' + mk, svc: sv, name: sv ? sv.name : pretty(mk), date: m.date, amount: alert.amount, currency: alert.currency, src: 'card', srcLabel: card, card }); continue; }
     const svc = known || findByName(m.subject) || findByText(m.subject);
     const key = svc ? svc.id : (domain ? 'e:' + rootDomain(domain) : ''); if (!key) continue;
@@ -210,7 +229,7 @@ export function readEmails(messages) {
     const isOffer = !RX.strong.test(m.subject || '') && offerLike(text);
     const money = findTotal(text) || (m.body && !isOffer ? findTotal(m.body) : null) || findMoney(text), isReceipt = money && RX.receipt.test(text) && !isOffer && !((!svc || svc.loose) && RX.notice.test(m.subject || ''));
     if (RX.trial.test(text) && !isReceipt) events.push({ type: 'trial', key, date: m.date, name: label, svc, money });
-    if (isReceipt) items.push({ key, svc, name: label, date: m.date, amount: money.amount, currency: money.currency, src: 'email', srcLabel: m.account });
+    if (isReceipt) items.push({ key, svc, name: label, date: m.date, amount: money.amount, currency: money.currency, src: 'email', srcLabel: m.account, card: cardFrom(text + ' ' + (m.body || '')) });
     else if (isOffer && svc && !svc.loose) offers.push({ id: key + ':' + m.date, key, serviceId: svc.id, name: label, title: m.subject, text: m.snippet || '', date: m.date });
   }
   return { items, events, offers };

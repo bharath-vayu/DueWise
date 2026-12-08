@@ -5,8 +5,8 @@ import * as D from './detect.js';
 const KEY = 'subs.v1';
 const blank = () => ({
   v: 2, profile: null, lock: { on: false, credId: '', pinHash: '', pinSalt: '' },
-  settings: { theme: 'dark', limit: 300, alert70: true, alertOver: true, lockAfter: 0, rate: 90, rateDate: '', rateAuto: true, clientId: '' },
-  subs: [], offers: [], ledger: [], ignored: [], emails: [], cards: [], merchants: {}, hidden: [], lastData: '', updatedAt: 0, syncedAt: 0, driveId: ''
+  settings: { theme: 'dark', limit: 300, alert70: true, alertOver: true, lockAfter: 0, autoSync: true, rate: 90, rateDate: '', rateAuto: true, clientId: '' },
+  subs: [], offers: [], ledger: [], ignored: [], emails: [], cards: [], merchants: {}, sectionNames: {}, hidden: [], lastData: '', updatedAt: 0, syncedAt: 0, driveId: ''
 });
 
 // Version 2 changed two rules: mail from a store that also sells a membership (Amazon, Apple, Uber and so on) only counts as the
@@ -159,7 +159,7 @@ export function applyRemote(remote) {
     r.ignored = [...new Set([...r.ignored, ...state.ignored])];
     r.subs = join(r.subs, mine, 'id').filter(s => !r.ignored.includes(s.id));
     r.cards = join(r.cards, state.cards.filter(c => !c.sample), 'label'); r.emails = join(r.emails, state.emails, 'email'); r.offers = join(r.offers, state.offers.filter(o => !o.sample), 'id');
-    r.ledger = state.ledger; r.merchants = { ...r.merchants, ...state.merchants }; r.hidden = [...new Set([...r.hidden, ...state.hidden])]; r.settings = { ...r.settings, ...state.settings }; r.lastData = state.lastData > r.lastData ? state.lastData : r.lastData;
+    r.ledger = state.ledger; r.merchants = { ...r.merchants, ...state.merchants }; r.sectionNames = { ...r.sectionNames, ...state.sectionNames }; r.hidden = [...new Set([...r.hidden, ...state.hidden])]; r.settings = { ...r.settings, ...state.settings }; r.lastData = state.lastData > r.lastData ? state.lastData : r.lastData;
   }
   state = { ...r, lock: keep.lock, profile: keep.profile, driveId: keep.driveId, subs: [...r.subs, ...keep.sample.subs], offers: [...r.offers, ...keep.sample.offers], cards: [...r.cards, ...keep.sample.cards] };
   D.refresh(state.subs, today(), state.lastData || '1970-01-01');
@@ -169,8 +169,20 @@ export function markSynced(id) { state.driveId = id; state.updatedAt = state.syn
 
 // ---------- spending: purchases that are not subscriptions ----------
 // A section is the name purchases are grouped under. It starts as the shop's own name; renaming it sticks for that shop from then on.
-export const sectionOf = item => (state.merchants[item.key] && state.merchants[item.key].section) || item.name || 'Other';
-export function setSection(keys, name) { name = String(name).trim().slice(0, 40); if (!name) return; for (const k of keys) state.merchants[k] = { ...(state.merchants[k] || {}), section: name }; save(); }
+// The person's own choice for a shop wins. Otherwise a suggested section (Groceries, Eating out...) or the shop's name, under whatever
+// name the person last gave that section, so new shops of the same kind follow it.
+export function sectionOf(item) {
+  const own = state.merchants[item.key] && state.merchants[item.key].section; if (own) return own;
+  const base = D.suggestSection(item.name) || item.name || 'Other';
+  return state.sectionNames[base.toLowerCase()] || base;
+}
+// keys: the shops to move. was: the section's current name when the whole section is being renamed, so the new name also applies to shops seen later.
+export function setSection(keys, name, was) {
+  name = String(name).trim().slice(0, 40); if (!name) return;
+  for (const k of keys) state.merchants[k] = { ...(state.merchants[k] || {}), section: name };
+  if (was) { for (const k in state.sectionNames) if (state.sectionNames[k] === was) state.sectionNames[k] = name; state.sectionNames[was.toLowerCase()] = name; }
+  save();
+}
 export function hideMerchant(key) { if (!state.hidden.includes(key)) state.hidden.push(key); save(); }
 export function purchases() {
   // One purchase can arrive several times: the order email, a second email about it, and the card alert or statement line.
@@ -186,14 +198,22 @@ export function purchases() {
 }
 // Purchases between two days, grouped by section, largest first, with what subscriptions took in the same period for comparison.
 export function spending(from, to) {
-  const groups = new Map(); let usd = 0, inr = 0, subUsd = 0, subInr = 0;
+  const groups = new Map(), cards = new Map(); let usd = 0, inr = 0, subUsd = 0, subInr = 0;
+  const add = (o, p) => { if (p.currency === 'INR') o.inr += p.amount; else o.usd += p.amount; o.n++; };
   for (const p of purchases()) {
     if (p.date < from || p.date > to) continue; const name = sectionOf(p);
-    let g = groups.get(name.toLowerCase()); if (!g) groups.set(name.toLowerCase(), g = { name, usd: 0, inr: 0, items: [], keys: [] });
-    if (p.currency === 'INR') { g.inr += p.amount; inr += p.amount; } else { g.usd += p.amount; usd += p.amount; }
+    let g = groups.get(name.toLowerCase()); if (!g) groups.set(name.toLowerCase(), g = { name, usd: 0, inr: 0, n: 0, items: [], keys: [] });
+    add(g, p); if (p.currency === 'INR') inr += p.amount; else usd += p.amount;
     g.items.push(p); if (!g.keys.includes(p.key)) g.keys.push(p.key);
+    // by card: the last four digits identify the card, whatever each email calls it
+    const label = p.card || '', id = (label.match(/(\d{4})\s*$/) || [])[1] || label.toLowerCase();
+    let c = cards.get(id); if (!c) cards.set(id, c = { id, name: label, usd: 0, inr: 0, n: 0, shops: new Map() });
+    if (label && (!c.name || (/^Card /.test(c.name) && !/^Card /.test(label)))) c.name = label;
+    add(c, p); let sh = c.shops.get(name.toLowerCase()); if (!sh) c.shops.set(name.toLowerCase(), sh = { name, usd: 0, inr: 0, n: 0, items: [] }); add(sh, p); sh.items.unshift(p);
   }
   for (const s of state.subs) for (const p of s.payments || []) if (p.d >= from && p.d <= to) { if (s.currency === 'INR') subInr += p.a; else subUsd += p.a; }
-  const list = [...groups.values()].map(g => ({ ...g, total: g.usd + toUsd(g.inr, 'INR'), items: g.items.reverse() })).sort((a, b) => b.total - a.total);
-  return { groups: list, usd, inr, subUsd, subInr, sections: [...new Set([...Object.values(state.merchants).map(m => m.section).filter(Boolean), ...list.map(g => g.name)])].sort() };
+  const tot = o => ({ ...o, total: o.usd + toUsd(o.inr, 'INR') }), desc = (a, b) => b.total - a.total;
+  const list = [...groups.values()].map(g => ({ ...tot(g), items: g.items.reverse() })).sort(desc);
+  const cardList = [...cards.values()].map(c => ({ ...tot(c), name: c.name || 'Card not named in the email', shops: [...c.shops.values()].map(tot).sort(desc) })).sort(desc);
+  return { groups: list, cards: cardList, usd, inr, subUsd, subInr, sections: [...new Set([...Object.values(state.merchants).map(m => m.section).filter(Boolean), ...Object.values(state.sectionNames), ...list.map(g => g.name)])].sort() };
 }

@@ -11,7 +11,7 @@ const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
 // In a plain browser tab Face ID must not be offered; the lock is the passcode.
 { const tab = await ctx.newPage(); await tab.route(/fonts\.|google\.com|er-api/, r => r.abort()); await tab.goto(URL0); await tab.click('[data-act=create]'); await tab.fill('[name=name]', 'Tab'); await tab.fill('[name=pin]', '1234'); await tab.fill('[name=pin2]', '1234'); await tab.click('button[type=submit]');
-  await tab.waitForSelector('.empty'); assert.equal(await tab.locator('.sheet').count(), 0, 'no Face ID offer in a browser tab'); await tab.click('.top a[aria-label=Settings]'); await tab.waitForSelector('.limit'); assert.match(await tab.locator('.main').innerText(), /Passcode when opening/); assert.match(await tab.locator('.main').innerText(), /Account on this device only[\s\S]*Log out/);
+  await tab.waitForSelector('.empty'); assert.equal(await tab.locator('.sheet').count(), 0, 'no Face ID offer in a browser tab'); await tab.evaluate(() => { location.hash = '#/settings'; }); await tab.waitForSelector('.limit'); assert.match(await tab.locator('.main').innerText(), /Passcode when opening/); assert.match(await tab.locator('.main').innerText(), /Account on this device only[\s\S]*Log out/);
   await tab.reload(); await tab.waitForSelector('form[data-form=unlock]'); assert.equal(await tab.locator('[data-act=face]').count(), 0); await tab.evaluate(() => localStorage.clear()); await tab.close(); console.log('ok  browser tab: passcode only, no Face ID'); }
 await ctx.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));   // from here on, behave like the Home Screen app
 const page = await ctx.newPage();
@@ -115,21 +115,28 @@ await ok('Gmail scan: sign-in round trip, receipts, body totals, offers, cancell
   assert.match(await text('.inbox'), /bharath\.test@gmail\.com[\s\S]*2 subscriptions found/);
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('subs.v1'))), by = id => saved.subs.find(s => s.id === id);
   assert.equal(by('hulu').price, 9.99); assert.equal(by('hulu').cycle, 'monthly'); assert.equal(by('zee5').currency, 'INR'); assert.equal(by('zee5').price, 149, 'amount read from the email body');
-  assert.equal(by('youtube').status, 'cancel_pending'); assert.equal(by('planetfitness').price, 24.99); assert.equal(by('planetfitness').card, 'Card ending 5544', 'a bank alert is card data and names the card');
+  assert.equal(by('youtube').status, 'cancel_pending'); assert.equal(by('planetfitness').price, 24.99); assert.equal(by('planetfitness').card, 'Chase ending 5544', 'a bank alert is card data and names the card');
   assert.equal(saved.emails[0].rules, 3); assert.ok(!saved.subs.some(s => s.id.includes('example')));
   assert.ok(!JSON.stringify(saved).includes('fake-token'), 'the Google token is never stored');
   await page.evaluate(() => { location.hash = '#/offers'; }); await page.waitForSelector('.main .box.offer'); const o = await text('.main'); assert.match(o, /Save 50% off Premium Duo/); assert.match(o, /<script>alert\(1\)<\/script>/, 'email text is shown as text, not run');
   assert.equal(await page.locator('.main script').count(), 0); await shot('10-offers');
 });
-await ok('spending: purchases by shop, sections that stick', async () => {
-  await page.evaluate(() => { location.hash = '#/spending'; }); await page.waitForSelector('.main .stat');
-  for (let k = 0; k < 5 && !(await page.locator('.acct-h:has-text("Trader Joe")').count()); k++) await page.click('[data-act=smonth][data-d="-1"]');
-  assert.match(await text('.acct:has-text("Trader Joe")'), /Trader Joe's[\s\S]*1 purchase[\s\S]*\$/); assert.doesNotMatch(await text('.main'), /City Gym|Adobe|Netflix\n/, 'subscriptions are not listed as purchases');
-  await page.click('.acct-h:has-text("Trader Joe")'); await page.click('.buy'); await page.fill('.sheet [name=name]', 'Groceries'); await page.click('.sheet button[type=submit]');
-  await page.waitForSelector('.acct-h:has-text("Groceries")'); assert.equal(await page.locator('.acct-h:has-text("Trader Joe")').count(), 0);
-  await page.click('[data-sheet=section]'); await page.fill('.sheet [name=name]', 'Food'); await page.click('.sheet button[type=submit]'); await page.waitForSelector('.acct-h:has-text("Food")');
-  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('subs.v1'))); assert.equal(saved.merchants["m:TRADER JOE'S"].section, 'Food'); await shot('16-spending');
-  await page.click('[data-act=smonth][data-d="-1"]'); if (await page.locator('.acct-h').count()) assert.match(await text('.acct-h'), /Food/, 'the name is remembered for other months');
+await ok('spending: by card and by shop, suggested sections, names that stick', async () => {
+  await page.evaluate(() => { location.hash = '#/spending'; }); await page.waitForSelector('.main .seg');
+  for (let k = 0; k < 5 && !(await page.locator('.acct-h:has-text("9001")').count()); k++) await page.click('[data-act=smonth][data-d="-1"]');
+  assert.match(await text('.acct:has-text("9001")'), /Card ending 9001[\s\S]*1 purchase at 1 place[\s\S]*\$/, 'the card the statement was imported for lists its spending');
+  await page.click('.acct-h:has-text("9001")'); assert.match(await text('.acct:has-text("9001")'), /Groceries[\s\S]*1 purchase/, 'a grocery store is suggested into Groceries');
+  await page.click('.buy.shop'); assert.match(await text('.buys'), /Trader Joe's[\s\S]*\$/); assert.doesNotMatch(await text('.main'), /City Gym|Adobe/, 'subscriptions are not listed as purchases');
+  await page.click('[data-act=sview][data-id=shop]'); await page.waitForSelector('.acct-h:has-text("Groceries")'); await page.click('.acct-h:has-text("Groceries")');
+  await page.click('[data-sheet=section]'); await page.fill('.sheet [name=name]', 'Food at home'); await page.click('.sheet button[type=submit]'); await page.waitForSelector('.acct-h:has-text("Food at home")');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('subs.v1'))); assert.equal(saved.merchants["m:TRADER JOE'S"].section, 'Food at home'); assert.equal(saved.sectionNames.groceries, 'Food at home', 'other grocery stores will follow the new name');
+  await page.click('.buy'); await page.fill('.sheet [name=name]', 'Trader Joe only'); await page.click('.sheet button[type=submit]'); await page.waitForSelector('.acct-h:has-text("Trader Joe only")'); await shot('16-spending');
+});
+await ok('menu: who is signed in, offers, settings, name', async () => {
+  await page.evaluate(() => { location.hash = '#/'; }); await page.waitForSelector('.rows'); await page.click('.top [data-act=menu]'); await page.waitForSelector('.drawer');
+  assert.match(await text('.drawer'), /Bharath[\s\S]*Account on this device only[\s\S]*Offers[\s\S]*Settings[\s\S]*Log out/); await shot('17-menu');
+  await page.click('.drawer [data-sheet=name]'); await page.fill('.sheet [name=name]', 'Vayu'); await page.click('.sheet button[type=submit]'); await page.click('.top [data-act=menu]'); assert.match(await text('.drawer .who'), /Vayu/);
+  await page.click('.drawer a[href="#/offers"]'); await page.waitForSelector('.main .box.offer'); assert.equal(await page.locator('.drawer').count(), 0);
 });
 await ok('upcoming bills', async () => {
   await page.click('.nav a[href="#/upcoming"]'); await page.waitForSelector('.track'); const u = await text('.main'); assert.match(u, /Upcoming bills[\s\S]*Still to pay in dollars[\s\S]*Still to pay in rupees/); assert.match(u, /Today[\s\S]*Spotify[\s\S]*Bills today/);
@@ -147,7 +154,7 @@ await ok('lock: Face ID on open, passcode fallback, switch off in settings', asy
   await page.reload(); await page.waitForSelector('.lock-ic'); assert.equal(await page.locator('.rows').count(), 0, 'nothing shows behind the lock'); await shot('12-lock');
   await page.click('[data-act=pinMode]'); await page.fill('[name=pin]', '0000'); await page.click('button[type=submit]'); assert.match(await text('.err'), /Wrong passcode/);
   await page.fill('[name=pin]', '1234'); await page.click('button[type=submit]'); await page.waitForSelector('.rows');
-  await page.click('.top a[aria-label=Settings]'); await page.click('[data-act=lockToggle]'); await page.reload(); await page.waitForSelector('.limit');
+  await page.evaluate(() => { location.hash = '#/settings'; }); await page.click('[data-act=lockToggle]'); await page.reload(); await page.waitForSelector('.limit');
   assert.equal(await page.locator('.lock-ic').count(), 0, 'with the switch off it opens straight in');
 });
 await ok('light theme, backup round trip', async () => {
@@ -173,7 +180,8 @@ async function device(standalone) {
   await c.route(/fonts\.|google\.com\/s2|er-api/, r => r.abort());
   await c.route('**/config.js', r => r.fulfill({ contentType: 'text/javascript', body: "export const GOOGLE_CLIENT_ID = 'test-123.apps.googleusercontent.com';" }));
   await c.route(/accounts\.google\.com\/o\/oauth2/, r => { const q = new URL(r.request().url()).searchParams; drive.scopes.push(q.get('scope')); assert.equal(q.get('client_id'), 'test-123.apps.googleusercontent.com');
-    r.fulfill({ status: 302, headers: { location: q.get('redirect_uri') + '#access_token=drive-token&token_type=Bearer&expires_in=3599&state=' + q.get('state') } }); });
+    r.fulfill({ status: 302, headers: { location: q.get('redirect_uri') + '#access_token=drive-token&token_type=Bearer&expires_in=3599&scope=' + encodeURIComponent(q.get('scope')) + '&state=' + q.get('state') } }); });
+  await c.route(/gmail\.googleapis\.com/, r => r.fulfill({ json: new URL(r.request().url()).pathname.endsWith('/profile') ? { emailAddress: 'bharath.test@gmail.com' } : { messages: [] } }));
   await c.route(/^https:\/\/www\.googleapis\.com/, r => { const req = r.request(), u = new URL(req.url());
     if (req.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,PATCH' } });
     assert.equal(req.headers().authorization, 'Bearer drive-token', req.method() + ' ' + req.url());
@@ -185,9 +193,10 @@ async function device(standalone) {
 }
 const toastOf = pg => pg.locator('#toast').innerText();
 await ok('Google sign-in creates the account and saves to Drive', async () => {
-  const a = await device(true); assert.match(await a.locator('.gate').innerText(), /Continue with Google[\s\S]*Create account without Google/);
+  const a = await device(true); assert.match(await a.locator('.gate').innerText(), /Sign in with Google[\s\S]*Create an account on this device only/);
   await a.click('[data-act=google]'); await a.waitForSelector('.sheet form[data-form=setlock]', { timeout: 15000 }); assert.match(await toastOf(a), /Signed in as bharath\.test@gmail\.com/);
-  assert.match(drive.scopes[0], /drive\.appdata/); assert.doesNotMatch(drive.scopes[0], /gmail/, 'signing in does not ask to read mail');
+  assert.match(drive.scopes[0], /drive\.appdata/); assert.match(drive.scopes[0], /gmail\.readonly/, 'one Google prompt covers sign-in and reading mail');
+  await a.waitForFunction(() => { const e = JSON.parse(localStorage.getItem('subs.v1')).emails[0]; return e && e.email === 'bharath.test@gmail.com' && e.rules === 3; }, null, { timeout: 10000 });   // its inbox was read right after sign-in, with no second prompt
   await a.fill('[name=pin]', '2468'); await a.click('.sheet button[type=submit]'); await a.waitForSelector('.sheet [data-act=faceOn]'); await a.click('.sheet [data-act=close]');
   await a.click('.empty [data-sheet=sub]'); await a.fill('[name=name]', 'Hulu'); await a.fill('[name=price]', '9.99'); await a.click('.sheet button[type=submit]'); await a.waitForSelector('.detail');
   await a.waitForFunction(() => { const s = JSON.parse(localStorage.getItem('subs.v1')); return s.syncedAt >= s.updatedAt && s.driveId === 'f1'; }, null, { timeout: 10000 });
@@ -197,7 +206,7 @@ await ok('Google sign-in creates the account and saves to Drive', async () => {
 await ok('a second device signs in and gets the same data, then both sides join', async () => {
   const b = await device(false); await b.click('[data-act=google]'); await b.waitForSelector('.rows .row', { timeout: 15000 });
   assert.match(await b.locator('.rows').innerText(), /Hulu[\s\S]*\$9\.99/); assert.match(await toastOf(b), /1 subscription in sync/);
-  await b.click('.sheet [data-act=close]'); await b.click('.top a[aria-label=Settings]'); await b.waitForSelector('.limit'); assert.match(await b.locator('.main').innerText(), /Bharath[\s\S]*bharath\.test@gmail\.com[\s\S]*Log out[\s\S]*Saved to your Google Drive/);
+  await b.click('.sheet [data-act=close]'); await b.evaluate(() => { location.hash = '#/settings'; }); await b.waitForSelector('.limit'); assert.match(await b.locator('.main').innerText(), /Bharath[\s\S]*bharath\.test@gmail\.com[\s\S]*Log out[\s\S]*Saved to your Google Drive/);
   // the other device adds something meanwhile; this one adds too, after its hour of access is over
   drive.body.subs.push({ ...drive.body.subs[0], id: 'spotify', serviceId: 'spotify', name: 'Spotify', price: 11.99 }); drive.body.updatedAt = Date.now();
   await b.reload(); await b.waitForSelector('.limit'); await b.click('.nav .plus'); await b.click('.sheet [data-sheet=sub]'); await b.fill('[name=name]', 'Notion'); await b.fill('[name=price]', '10'); await b.click('.sheet button[type=submit]'); await b.waitForSelector('.detail');
@@ -205,7 +214,7 @@ await ok('a second device signs in and gets the same data, then both sides join'
   await b.click('.notice [data-act=google]'); await b.waitForFunction(() => /in sync/.test((document.getElementById('toast') || {}).textContent || ''), null, { timeout: 15000 });
   await b.waitForSelector('.rows .row'); const rows = await b.locator('.rows').innerText(); for (const n of ['Hulu', 'Spotify', 'Notion']) assert.match(rows, new RegExp(n));
   assert.deepEqual(drive.body.subs.map(x => x.id).sort(), ['hulu', 'notion', 'spotify']); assert.doesNotMatch(await b.locator('.main').innerText(), /not in your Google Drive yet/);
-  await b.click('.top a[aria-label=Settings]'); await b.waitForSelector('.limit'); await b.click('[data-sheet=signout]'); assert.match(await b.locator('.sheet').innerText(), /Log out\?[\s\S]*stays in your Google Drive/);
+  await b.evaluate(() => { location.hash = '#/settings'; }); await b.waitForSelector('.limit'); await b.click('[data-sheet=signout]'); assert.match(await b.locator('.sheet').innerText(), /Log out\?[\s\S]*stays in your Google Drive/);
   await b.click('.sheet [data-act=erase]'); await b.waitForSelector('.gate [data-act=google]'); assert.equal(await b.evaluate(() => localStorage.getItem('subs.v1')), null, 'logging out leaves nothing on the device');
   await b.context().close();
 });
@@ -217,7 +226,7 @@ await ok('data saved by the first version is cleaned up: store mail is not a mem
   await pg.reload(); await pg.waitForSelector('.rows .row'); const rows = await pg.locator('.rows').innerText();
   assert.doesNotMatch(rows, /Amazon Prime/); assert.match(rows, /Uber One[\s\S]*\$9\.99/); assert.match(rows, /Netflix[\s\S]*\$17\.99/);
   await pg.evaluate(() => { location.hash = '#/offers'; }); await pg.waitForSelector('.empty'); assert.match(await pg.locator('.main').innerText(), /No offers right now/);
-  await pg.click('.nav a[href="#/"]'); await pg.click('.top a[aria-label=Settings]'); await pg.waitForSelector('.limit'); await pg.click('[data-act=lockToggle]'); await pg.fill('.sheet [name=pin]', '1357'); await pg.click('.sheet button[type=submit]');
+  await pg.click('.nav a[href="#/"]'); await pg.evaluate(() => { location.hash = '#/settings'; }); await pg.waitForSelector('.limit'); await pg.click('[data-act=lockToggle]'); await pg.fill('.sheet [name=pin]', '1357'); await pg.click('.sheet button[type=submit]');
   await pg.waitForSelector('[data-act=lockAfter]'); assert.match(await pg.locator('[data-act=lockAfter]').innerText(), /Every time/); await pg.reload(); await pg.waitForSelector('form[data-form=unlock]');
   for (let k = 0; k < 5; k++) { await pg.fill('[name=pin]', '0000'); await pg.click('button[type=submit]'); await pg.waitForFunction(() => document.querySelector('.err') && document.querySelector('[name=pin]').value === ''); }
   await pg.reload(); await pg.fill('[name=pin]', '1357'); await pg.click('button[type=submit]'); assert.match(await pg.locator('.err').innerText(), /Too many tries/, 'the lockout survives a reload');

@@ -3,16 +3,19 @@
 import { CATALOG } from './catalog.js';
 import { iso, addDays, findTotal, parseAlert } from './detect.js';
 
-const SCOPES = { gmail: 'https://www.googleapis.com/auth/gmail.readonly', signin: 'openid email profile https://www.googleapis.com/auth/drive.appdata' }, API = 'https://gmail.googleapis.com/gmail/v1/users/me/';
+const SCOPES = { gmail: 'https://www.googleapis.com/auth/gmail.readonly', signin: 'openid email profile https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/gmail.readonly' }, API = 'https://gmail.googleapis.com/gmail/v1/users/me/';
 export const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/, '');
 
 // Leave for Google's consent page. The page reloads when Google sends the person back.
-// purpose 'gmail' asks to read mail; 'signin' asks only for who the person is and the app's own Drive folder.
-export function startAuth(clientId, hint, purpose = 'gmail') {
+// purpose 'signin' asks once for everything the main account needs: who the person is, the app's own Drive folder, and reading mail.
+// purpose 'gmail' asks only to read mail, for extra inboxes.
+// silent: ask Google not to show anything. It answers at once, with access if the person is still signed in and has agreed before, or with an error.
+export function startAuth(clientId, hint, purpose = 'gmail', silent = false) {
   const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
-  sessionStorage.setItem('subs.oauth', nonce + '|' + purpose);
+  sessionStorage.setItem('subs.oauth', nonce + '|' + purpose + '|' + (silent ? 'quiet' : ''));
   const p = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri(), response_type: 'token', scope: SCOPES[purpose], state: nonce });
   if (hint) p.set('login_hint', hint); else p.set('prompt', 'select_account');
+  if (silent) p.set('prompt', 'none');
   location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + p);
 }
 
@@ -20,12 +23,13 @@ export function startAuth(clientId, hint, purpose = 'gmail') {
 export function finishAuth() {
   const h = location.hash;
   if (!/^#(access_token|error|state)=/.test(h)) return null;
-  const p = new URLSearchParams(h.slice(1)), [nonce, purpose] = (sessionStorage.getItem('subs.oauth') || '').split('|');
+  const p = new URLSearchParams(h.slice(1)), [nonce, purpose, quiet] = (sessionStorage.getItem('subs.oauth') || '').split('|');
   sessionStorage.removeItem('subs.oauth');
   history.replaceState(null, '', location.pathname + location.search + (purpose === 'gmail' ? '#/accounts' : '#/'));
+  if (p.get('error') && quiet) return { quietFail: true };
   if (p.get('error')) return { error: p.get('error') === 'access_denied' ? 'Google sign-in was cancelled.' : 'Google sign-in failed: ' + p.get('error') };
   if (!nonce || p.get('state') !== nonce) return { error: 'Google sign-in could not be checked. Try again.' };
-  return p.get('access_token') ? { token: p.get('access_token'), purpose } : { error: 'Google did not return access.' };
+  return p.get('access_token') ? { token: p.get('access_token'), purpose, quiet: !!quiet, mail: /gmail\.readonly/.test(p.get('scope') || '') } : { error: 'Google did not return access.' };
 }
 
 async function api(token, path) {

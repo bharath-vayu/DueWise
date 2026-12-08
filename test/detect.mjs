@@ -134,7 +134,8 @@ ok('merge card and email, keep user edits, confirm cancellation', () => {
 ok('store emails are not the membership unless they say so', () => {
   const day = k => D.addDays(today, -k), from = 'Amazon.com <auto-confirm@amazon.com>';
   const orders = [70, 41, 9].map((k, i) => ({ from, subject: 'Your Amazon.com order of "USB cable"', snippet: 'Order total: $' + [23.18, 51.02, 7.58][i], date: day(k), account: 'me@gmail.com' }));
-  let r = D.readEmails(orders); assert.ok(r.items.every(i => i.key === 'amazon'), 'orders stay plain Amazon');
+  let r = D.readEmails(orders); assert.equal(r.items.length, 3, 'each order is read as a purchase'); assert.ok(r.items.every(i => i.key === 'amazon'), 'orders stay plain Amazon');
+  assert.equal(D.readEmails([{ ...orders[0], subject: 'Your Amazon.com order has shipped' }]).items.length, 0, 'a shipping notice is not a second purchase');
   assert.equal(D.buildSubs(r.items, today).length, 0, 'three different orders are not a subscription');
   const prime = [65, 35, 5].map(k => ({ from, subject: 'Your Amazon Prime membership payment', snippet: 'We charged $14.99 plus tax. Total: $16.04', date: day(k), account: 'me@gmail.com' }));
   r = D.readEmails([...orders, ...prime]); const subs = D.buildSubs(r.items, today);
@@ -187,6 +188,18 @@ ok('bank and card charge alerts', () => {
   const day = k => D.addDays(today, -k), alert = k => ({ from: 'Chase <no.reply.alerts@chase.com>', subject: 'Your $118.00 transaction with ANTHROPIC', snippet: 'You made a $118.00 transaction with ANTHROPIC on card ending in 4821', date: day(k), account: 'me@gmail.com' });
   const receipt = k => ({ from: 'Anthropic, PBC <receipts@mail.anthropic.com>', subject: 'Your receipt from Anthropic, PBC', snippet: 'Max plan $100.00', date: day(k + 1), account: 'me@gmail.com' });
   const subs = D.buildSubs(D.readEmails([alert(64), alert(34), alert(4), receipt(64), receipt(34), receipt(4)]).items, today);
-  assert.equal(subs.length, 1); assert.equal(subs[0].id, 'claude'); assert.equal(subs[0].price, 118); assert.equal(subs[0].payments.length, 3); assert.equal(subs[0].card, 'Card ending 4821');
+  assert.equal(subs.length, 1); assert.equal(subs[0].id, 'claude'); assert.equal(subs[0].price, 118); assert.equal(subs[0].payments.length, 3); assert.equal(subs[0].card, 'Chase ending 4821');
+});
+
+ok('which card paid, and suggested sections', () => {
+  assert.equal(D.cardFrom('Payment method: Visa ending in 4821'), 'Visa ending 4821');
+  assert.equal(D.cardFrom('Charged to American Express •••• 1005'), 'Amex ending 1005');
+  assert.equal(D.cardFrom('Discover card xxxx-9920'), 'Discover ending 9920');
+  assert.equal(D.cardFrom('on card ending in 7730', 'HDFC Bank'), 'HDFC Bank ending 7730');
+  assert.equal(D.cardFrom('Order total $51.02. Arriving Tuesday.'), '');
+  const order = D.readEmails([{ from: 'Amazon.com <auto-confirm@amazon.com>', subject: 'Your Amazon.com order of USB cable', snippet: 'Order total: $23.18', body: 'Order total: $23.18 Payment method American Express ending in 1005', date: today, account: 'a' }]).items[0];
+  assert.equal(order.key, 'amazon'); assert.equal(order.card, 'Amex ending 1005');
+  for (const [name, sec] of [["Trader Joe's", 'Groceries'], ['Publix Super Markets', 'Groceries'], ['Patel Brothers', 'Groceries'], ['DoorDash', 'Eating out'], ['Shell Oil', 'Fuel and rides'], ['Frontier Airlines', 'Travel'], ['Amazon', ''], ['Best Buy', '']])
+    assert.equal(D.suggestSection(name), sec, name);
 });
 console.log(`\n${n} test groups passed`);
