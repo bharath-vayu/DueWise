@@ -25,6 +25,7 @@ const icon = readFileSync(new URL('../icon-192.png', import.meta.url));
 await ctx.route(/fonts\.(googleapis|gstatic)\.com/, r => r.abort());
 await ctx.route(/google\.com\/s2\/favicons/, r => /netflix|spotify/.test(r.request().url()) ? r.fulfill({ contentType: 'image/png', body: icon }) : r.abort());
 await ctx.route(/open\.er-api\.com/, r => r.fulfill({ json: { rates: { INR: 90 } } }));
+await ctx.route('**/config.js', r => r.fulfill({ contentType: 'text/javascript', body: "export const GOOGLE_CLIENT_ID = '';" }));   // the first part tests the app with no built-in Google client
 await ctx.route(/accounts\.google\.com\/o\/oauth2/, r => { const u = new URL(r.request().url()), q = u.searchParams;
   assert.equal(q.get('response_type'), 'token'); assert.equal(q.get('scope'), 'https://www.googleapis.com/auth/gmail.readonly'); assert.equal(q.get('redirect_uri'), URL0);
   r.fulfill({ status: 302, headers: { location: q.get('redirect_uri') + '#access_token=fake-token&token_type=Bearer&expires_in=3599&state=' + q.get('state') } }); });
