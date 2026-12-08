@@ -146,7 +146,9 @@ await ok('menu: who is signed in, offers, settings, name', async () => {
 });
 await ok('upcoming bills', async () => {
   await page.click('.nav a[href="#/upcoming"]'); await page.waitForSelector('.track'); const u = await text('.main'); assert.match(u, /Upcoming bills[\s\S]*Still to pay in dollars[\s\S]*Still to pay in rupees/); assert.match(u, /Today[\s\S]*Spotify[\s\S]*Bills today/);
-  await shot('11-upcoming'); await page.click('[data-act=month][data-d="1"]'); assert.match(await text('.main'), /To pay in dollars/);
+  await shot('11-upcoming');
+  await page.click('.main [data-sheet=remind]'); assert.match(await text('.sheet'), /Bill reminders[\s\S]*day before/); const [cal] = await Promise.all([page.waitForEvent('download'), page.click('.sheet [data-act=calendar]:not([data-id])')]);
+  assert.equal(cal.suggestedFilename(), 'duewise-bills.ics'); const icsFile = readFileSync(await cal.path(), 'utf8'); assert.match(icsFile, /BEGIN:VEVENT[\s\S]*SUMMARY:Spotify bill \$11\.99[\s\S]*TRIGGER:-PT15H/); await page.click('.sheet [data-act=close]'); await page.click('[data-act=month][data-d="1"]'); assert.match(await text('.main'), /To pay in dollars/);
 });
 await ok('add by hand, edit, remove', async () => {
   await page.click('.nav .plus'); await page.click('.sheet [data-sheet=sub]'); await page.fill('[name=name]', 'Gym <b>locker</b>'); await page.fill('[name=price]', '5'); await page.click('.sheet button[type=submit]');

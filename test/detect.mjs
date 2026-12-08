@@ -202,4 +202,14 @@ ok('which card paid, and suggested sections', () => {
   for (const [name, sec] of [["Trader Joe's", 'Groceries'], ['Publix Super Markets', 'Groceries'], ['Patel Brothers', 'Groceries'], ['DoorDash', 'Eating out'], ['Shell Oil', 'Fuel and rides'], ['Frontier Airlines', 'Travel'], ['Amazon', ''], ['Best Buy', '']])
     assert.equal(D.suggestSection(name), sec, name);
 });
+
+ok('calendar reminders', () => {
+  const sub = (id, name, price, currency, cycle, nextBill, status = 'active') => ({ id, name, price, currency, cycle, nextBill, status, card: 'Amex ending 1005' });
+  const ics = D.billsIcs([sub('netflix', 'Netflix', 17.99, 'USD', 'monthly', '2026-12-12'), sub('hotstar', 'JioHotstar', 299, 'INR', 'monthly', '2026-12-31'), sub('prime', 'Amazon Prime', 139, 'USD', 'yearly', '2027-03-03'),
+    sub('m:CITY GYM, LLC', 'City Gym; LLC', 29, 'USD', 'weekly', '2026-12-10'), sub('old', 'Gone', 5, 'USD', 'monthly', '2026-12-09', 'cancelled')], null, new Date('2026-12-08T19:00:00Z'));
+  assert.ok(ics.startsWith('BEGIN:VCALENDAR\r\n') && ics.endsWith('END:VCALENDAR\r\n')); assert.equal(ics.split('BEGIN:VEVENT').length - 1, 4, 'cancelled ones are left out');
+  for (const part of ['DTSTART;VALUE=DATE:20261212\r\nDTEND;VALUE=DATE:20261213\r\nRRULE:FREQ=MONTHLY\r\nSUMMARY:Netflix bill $17.99', 'RRULE:FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1\r\nSUMMARY:JioHotstar bill ₹299', 'RRULE:FREQ=YEARLY', 'RRULE:FREQ=WEEKLY\r\nSUMMARY:City Gym\\; LLC bill $29.00',
+    'TRIGGER:-PT15H', 'TRIGGER:PT9H', 'DESCRIPTION:Netflix bills tomorrow: $17.99', 'UID:netflix@duewise', 'DTSTAMP:20261208T190000Z']) assert.ok(ics.includes(part), 'missing: ' + part);
+  assert.ok(!ics.includes('Gone'));
+});
 console.log(`\n${n} test groups passed`);

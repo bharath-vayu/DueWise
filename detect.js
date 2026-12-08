@@ -284,3 +284,25 @@ export function priceChange(s) {
   return null;
 }
 export const paidTotal = s => (s.payments || []).reduce((t, p) => t + p.a, 0);
+
+// ---------- calendar reminders ----------
+// A web app cannot schedule its own alerts for later, so the bill dates go into the phone's calendar: one repeating event per
+// subscription, with an alert at 9 in the morning the day before and again on the day.
+const icsText = t => String(t).replace(/\\/g, '\\\\').replace(/([,;])/g, '\\$1').replace(/\r?\n/g, '\\n');
+export function billsIcs(subs, toUsd = null, now = new Date()) {
+  const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, ''), day = s => s.replace(/-/g, '');
+  const amt = s => (s.currency === 'INR' ? '₹' + s.price.toLocaleString('en-IN') : '$' + s.price.toFixed(2));
+  const rule = s => { const d = +s.nextBill.slice(8), last = d > 28 ? ';BYMONTHDAY=28,29,30,31;BYSETPOS=-1' : '';
+    return { weekly: 'FREQ=WEEKLY', monthly: 'FREQ=MONTHLY' + last, quarterly: 'FREQ=MONTHLY;INTERVAL=3' + last, yearly: 'FREQ=YEARLY' }[s.cycle]; };
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Duewise//Bills//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Duewise bills'];
+  for (const s of subs) {
+    if ((s.status !== 'active' && s.status !== 'trial') || !s.nextBill) continue;
+    const what = s.name + (s.status === 'trial' ? ' trial ends, first charge ' : ' bill ') + amt(s);
+    lines.push('BEGIN:VEVENT', 'UID:' + encodeURIComponent(s.id) + '@duewise', 'DTSTAMP:' + stamp, 'DTSTART;VALUE=DATE:' + day(s.nextBill), 'DTEND;VALUE=DATE:' + day(addDays(s.nextBill, 1)), 'RRULE:' + rule(s),
+      'SUMMARY:' + icsText(what), 'DESCRIPTION:' + icsText('From Duewise.' + (s.card ? ' Paid with ' + s.card + '.' : '')), 'TRANSP:TRANSPARENT',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsText(s.name + ' bills tomorrow: ' + amt(s)), 'TRIGGER:-PT15H', 'END:VALARM',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + icsText(s.name + ' bills today: ' + amt(s)), 'TRIGGER:PT9H', 'END:VALARM', 'END:VEVENT');
+  }
+  lines.push('END:VCALENDAR');
+  return lines.join('\r\n') + '\r\n';
+}
