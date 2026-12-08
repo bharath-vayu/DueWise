@@ -118,8 +118,18 @@ await ok('Gmail scan: sign-in round trip, receipts, body totals, offers, cancell
   assert.equal(by('youtube').status, 'cancel_pending'); assert.equal(by('planetfitness').price, 24.99); assert.equal(by('planetfitness').card, 'Card ending 5544', 'a bank alert is card data and names the card');
   assert.equal(saved.emails[0].rules, 3); assert.ok(!saved.subs.some(s => s.id.includes('example')));
   assert.ok(!JSON.stringify(saved).includes('fake-token'), 'the Google token is never stored');
-  await page.click('.nav a[href="#/offers"]'); await page.waitForSelector('.main .box.offer'); const o = await text('.main'); assert.match(o, /Save 50% off Premium Duo/); assert.match(o, /<script>alert\(1\)<\/script>/, 'email text is shown as text, not run');
+  await page.evaluate(() => { location.hash = '#/offers'; }); await page.waitForSelector('.main .box.offer'); const o = await text('.main'); assert.match(o, /Save 50% off Premium Duo/); assert.match(o, /<script>alert\(1\)<\/script>/, 'email text is shown as text, not run');
   assert.equal(await page.locator('.main script').count(), 0); await shot('10-offers');
+});
+await ok('spending: purchases by shop, sections that stick', async () => {
+  await page.evaluate(() => { location.hash = '#/spending'; }); await page.waitForSelector('.main .stat');
+  for (let k = 0; k < 5 && !(await page.locator('.acct-h:has-text("Trader Joe")').count()); k++) await page.click('[data-act=smonth][data-d="-1"]');
+  assert.match(await text('.acct:has-text("Trader Joe")'), /Trader Joe's[\s\S]*1 purchase[\s\S]*\$/); assert.doesNotMatch(await text('.main'), /City Gym|Adobe|Netflix\n/, 'subscriptions are not listed as purchases');
+  await page.click('.acct-h:has-text("Trader Joe")'); await page.click('.buy'); await page.fill('.sheet [name=name]', 'Groceries'); await page.click('.sheet button[type=submit]');
+  await page.waitForSelector('.acct-h:has-text("Groceries")'); assert.equal(await page.locator('.acct-h:has-text("Trader Joe")').count(), 0);
+  await page.click('[data-sheet=section]'); await page.fill('.sheet [name=name]', 'Food'); await page.click('.sheet button[type=submit]'); await page.waitForSelector('.acct-h:has-text("Food")');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('subs.v1'))); assert.equal(saved.merchants["m:TRADER JOE'S"].section, 'Food'); await shot('16-spending');
+  await page.click('[data-act=smonth][data-d="-1"]'); if (await page.locator('.acct-h').count()) assert.match(await text('.acct-h'), /Food/, 'the name is remembered for other months');
 });
 await ok('upcoming bills', async () => {
   await page.click('.nav a[href="#/upcoming"]'); await page.waitForSelector('.track'); const u = await text('.main'); assert.match(u, /Upcoming bills[\s\S]*Still to pay in dollars[\s\S]*Still to pay in rupees/); assert.match(u, /Today[\s\S]*Spotify[\s\S]*Bills today/);
@@ -206,7 +216,7 @@ await ok('data saved by the first version is cleaned up: store mail is not a mem
       subs: [sub('prime', 'Amazon Prime', [pay('2026-10-01', 23.18, 'email'), pay('2026-11-01', 7.58, 'email')]), sub('uberone', 'Uber One', [pay('2026-10-03', 9.99, 'card'), pay('2026-11-03', 9.99, 'card'), pay('2026-11-20', 31.4, 'email')]), sub('netflix', 'Netflix', [pay('2026-10-12', 17.99, 'email'), pay('2026-11-12', 17.99, 'email')])] })); });
   await pg.reload(); await pg.waitForSelector('.rows .row'); const rows = await pg.locator('.rows').innerText();
   assert.doesNotMatch(rows, /Amazon Prime/); assert.match(rows, /Uber One[\s\S]*\$9\.99/); assert.match(rows, /Netflix[\s\S]*\$17\.99/);
-  await pg.click('.nav a[href="#/offers"]'); await pg.waitForSelector('.empty'); assert.match(await pg.locator('.main').innerText(), /No offers right now/);
+  await pg.evaluate(() => { location.hash = '#/offers'; }); await pg.waitForSelector('.empty'); assert.match(await pg.locator('.main').innerText(), /No offers right now/);
   await pg.click('.nav a[href="#/"]'); await pg.click('.top a[aria-label=Settings]'); await pg.waitForSelector('.limit'); await pg.click('[data-act=lockToggle]'); await pg.fill('.sheet [name=pin]', '1357'); await pg.click('.sheet button[type=submit]');
   await pg.waitForSelector('[data-act=lockAfter]'); assert.match(await pg.locator('[data-act=lockAfter]').innerText(), /Every time/); await pg.reload(); await pg.waitForSelector('form[data-form=unlock]');
   for (let k = 0; k < 5; k++) { await pg.fill('[name=pin]', '0000'); await pg.click('button[type=submit]'); await pg.waitForFunction(() => document.querySelector('.err') && document.querySelector('[name=pin]').value === ''); }

@@ -84,7 +84,7 @@ export function merchantKey(desc) {
   s = s.replace(/[^A-Z&+' ]+/g, ' ').replace(/\s+/g, ' ').trim();
   return s.split(' ').filter(w => w.length > 1).slice(0, 3).join(' ');
 }
-const pretty = k => k.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase());
+const pretty = k => k.toLowerCase().replace(/(^|\s)[a-z]/g, c => c.toUpperCase());
 
 // ---------- recurring detection ----------
 const WINDOWS = [['weekly', 5, 9], ['monthly', 26, 35], ['quarterly', 84, 97], ['yearly', 350, 381]];
@@ -164,6 +164,7 @@ const RX = {
   trial: /free trial|trial (ends|is ending|will end|expires|period)/i,
   price: /price (change|increase|update|is changing|will (change|increase))|new price|updating (our|your) (price|plan)/i,
   receipt: /receipt|invoice|payment|charged|billed|renew|thank you for (your )?(order|purchase|subscri)|order confirm|subscription|membership|statement/i,
+  notice: /shipped|shipping|delivered|out for delivery|arriving|on its way|on the way|tracking|refund|return|review|rate your/i,   // same order again, or money coming back
   strong: /receipt|invoice|payment (?:received|successful|confirm)|charged|billed|thank you for your (?:payment|purchase|order)/i
 };
 // An offer here means a cheaper price on the subscription itself, not a sale on things the company sells.
@@ -207,7 +208,7 @@ export function readEmails(messages) {
     if (RX.cancel.test(text)) { events.push({ type: 'cancel', key, date: m.date }); continue; }
     if (RX.price.test(text)) events.push({ type: 'price', key, date: m.date, text: m.subject });
     const isOffer = !RX.strong.test(m.subject || '') && offerLike(text);
-    const money = findTotal(text) || (m.body && !isOffer ? findTotal(m.body) : null) || findMoney(text), isReceipt = money && RX.receipt.test(text) && !isOffer;
+    const money = findTotal(text) || (m.body && !isOffer ? findTotal(m.body) : null) || findMoney(text), isReceipt = money && RX.receipt.test(text) && !isOffer && !((!svc || svc.loose) && RX.notice.test(m.subject || ''));
     if (RX.trial.test(text) && !isReceipt) events.push({ type: 'trial', key, date: m.date, name: label, svc, money });
     if (isReceipt) items.push({ key, svc, name: label, date: m.date, amount: money.amount, currency: money.currency, src: 'email', srcLabel: m.account });
     else if (isOffer && svc && !svc.loose) offers.push({ id: key + ':' + m.date, key, serviceId: svc.id, name: label, title: m.subject, text: m.snippet || '', date: m.date });

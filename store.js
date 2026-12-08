@@ -6,7 +6,7 @@ const KEY = 'subs.v1';
 const blank = () => ({
   v: 2, profile: null, lock: { on: false, credId: '', pinHash: '', pinSalt: '' },
   settings: { theme: 'dark', limit: 300, alert70: true, alertOver: true, lockAfter: 0, rate: 90, rateDate: '', rateAuto: true, clientId: '' },
-  subs: [], offers: [], ledger: [], ignored: [], emails: [], cards: [], lastData: '', updatedAt: 0, syncedAt: 0, driveId: ''
+  subs: [], offers: [], ledger: [], ignored: [], emails: [], cards: [], merchants: {}, hidden: [], lastData: '', updatedAt: 0, syncedAt: 0, driveId: ''
 });
 
 // Version 2 changed two rules: mail from a store that also sells a membership (Amazon, Apple, Uber and so on) only counts as the
@@ -159,10 +159,41 @@ export function applyRemote(remote) {
     r.ignored = [...new Set([...r.ignored, ...state.ignored])];
     r.subs = join(r.subs, mine, 'id').filter(s => !r.ignored.includes(s.id));
     r.cards = join(r.cards, state.cards.filter(c => !c.sample), 'label'); r.emails = join(r.emails, state.emails, 'email'); r.offers = join(r.offers, state.offers.filter(o => !o.sample), 'id');
-    r.ledger = state.ledger; r.settings = { ...r.settings, ...state.settings }; r.lastData = state.lastData > r.lastData ? state.lastData : r.lastData;
+    r.ledger = state.ledger; r.merchants = { ...r.merchants, ...state.merchants }; r.hidden = [...new Set([...r.hidden, ...state.hidden])]; r.settings = { ...r.settings, ...state.settings }; r.lastData = state.lastData > r.lastData ? state.lastData : r.lastData;
   }
   state = { ...r, lock: keep.lock, profile: keep.profile, driveId: keep.driveId, subs: [...r.subs, ...keep.sample.subs], offers: [...r.offers, ...keep.sample.offers], cards: [...r.cards, ...keep.sample.cards] };
   D.refresh(state.subs, today(), state.lastData || '1970-01-01');
   return !!changed;
 }
 export function markSynced(id) { state.driveId = id; state.updatedAt = state.syncedAt = Date.now(); save(false); }
+
+// ---------- spending: purchases that are not subscriptions ----------
+// A section is the name purchases are grouped under. It starts as the shop's own name; renaming it sticks for that shop from then on.
+export const sectionOf = item => (state.merchants[item.key] && state.merchants[item.key].section) || item.name || 'Other';
+export function setSection(keys, name) { name = String(name).trim().slice(0, 40); if (!name) return; for (const k of keys) state.merchants[k] = { ...(state.merchants[k] || {}), section: name }; save(); }
+export function hideMerchant(key) { if (!state.hidden.includes(key)) state.hidden.push(key); save(); }
+export function purchases() {
+  // One purchase can arrive several times: the order email, a second email about it, and the card alert or statement line.
+  // Same amount within 5 days counts once when it is the same shop, or when one side is email and the other is the card.
+  const hid = new Set(state.hidden), rows = state.ledger.filter(l => !hid.has(l.key)).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0), kept = [];
+  for (const r of rows) {
+    let dup = null;
+    for (let i = kept.length - 1; i >= 0 && D.diffDays(kept[i].date, r.date) <= 5; i--) { const k = kept[i]; if (Math.abs(k.amount - r.amount) < 0.01 && k.currency === r.currency && (k.key === r.key || (k.src === 'card') !== (r.src === 'card'))) { dup = k; break; } }
+    if (dup) { if (r.src === 'card' && dup.src !== 'card') { dup.card = r.card || r.srcLabel; dup.paid = true; } continue; }
+    kept.push({ ...r });
+  }
+  return kept;
+}
+// Purchases between two days, grouped by section, largest first, with what subscriptions took in the same period for comparison.
+export function spending(from, to) {
+  const groups = new Map(); let usd = 0, inr = 0, subUsd = 0, subInr = 0;
+  for (const p of purchases()) {
+    if (p.date < from || p.date > to) continue; const name = sectionOf(p);
+    let g = groups.get(name.toLowerCase()); if (!g) groups.set(name.toLowerCase(), g = { name, usd: 0, inr: 0, items: [], keys: [] });
+    if (p.currency === 'INR') { g.inr += p.amount; inr += p.amount; } else { g.usd += p.amount; usd += p.amount; }
+    g.items.push(p); if (!g.keys.includes(p.key)) g.keys.push(p.key);
+  }
+  for (const s of state.subs) for (const p of s.payments || []) if (p.d >= from && p.d <= to) { if (s.currency === 'INR') subInr += p.a; else subUsd += p.a; }
+  const list = [...groups.values()].map(g => ({ ...g, total: g.usd + toUsd(g.inr, 'INR'), items: g.items.reverse() })).sort((a, b) => b.total - a.total);
+  return { groups: list, usd, inr, subUsd, subInr, sections: [...new Set([...Object.values(state.merchants).map(m => m.section).filter(Boolean), ...list.map(g => g.name)])].sort() };
+}
