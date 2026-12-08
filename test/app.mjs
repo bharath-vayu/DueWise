@@ -180,8 +180,8 @@ await ok('desktop: rail, list and detail side by side', async () => {
 
 // ---- Continue with Google: two "devices" sharing one Drive copy ----
 const drive = { body: null, scopes: [] };
-async function device(standalone) {
-  const c = await browser.newContext({ viewport: { width: 390, height: 844 } });
+async function device(standalone, userAgent) {
+  const c = await browser.newContext({ viewport: { width: 390, height: 844 }, ...(userAgent ? { userAgent } : {}) });
   if (standalone) await c.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
   await c.route(/fonts\.|google\.com\/s2|er-api/, r => r.abort());
   await c.route('**/config.js', r => r.fulfill({ contentType: 'text/javascript', body: "export const GOOGLE_CLIENT_ID = 'test-123.apps.googleusercontent.com';" }));
@@ -213,16 +213,25 @@ await ok('a second device signs in and gets the same data, then both sides join'
   const b = await device(false); await b.click('[data-act=google]'); await b.waitForSelector('.rows .row', { timeout: 15000 });
   assert.match(await b.locator('.rows').innerText(), /Hulu[\s\S]*\$9\.99/); assert.match(await toastOf(b), /1 subscription in sync/);
   await b.click('.sheet [data-act=close]'); await b.evaluate(() => { location.hash = '#/settings'; }); await b.waitForSelector('.limit'); assert.match(await b.locator('.main').innerText(), /Bharath[\s\S]*bharath\.test@gmail\.com[\s\S]*Log out[\s\S]*Saved to your Google Drive/);
-  // the other device adds something meanwhile; this one adds too, after its hour of access is over
+  // the other device adds something meanwhile; reopening this one pulls it with nothing tapped, and what is added here goes up by itself
   drive.body.subs.push({ ...drive.body.subs[0], id: 'spotify', serviceId: 'spotify', name: 'Spotify', price: 11.99 }); drive.body.updatedAt = Date.now();
-  await b.reload(); await b.waitForSelector('.limit'); await b.click('.nav .plus'); await b.click('.sheet [data-sheet=sub]'); await b.fill('[name=name]', 'Notion'); await b.fill('[name=price]', '10'); await b.click('.sheet button[type=submit]'); await b.waitForSelector('.detail');
-  await b.click('.back'); await b.waitForSelector('.rows'); assert.match(await b.locator('.main').innerText(), /not in your Google Drive yet/);
-  await b.click('.notice [data-act=google]'); await b.waitForFunction(() => /in sync/.test((document.getElementById('toast') || {}).textContent || ''), null, { timeout: 15000 });
-  await b.waitForSelector('.rows .row'); const rows = await b.locator('.rows').innerText(); for (const n of ['Hulu', 'Spotify', 'Notion']) assert.match(rows, new RegExp(n));
-  assert.deepEqual(drive.body.subs.map(x => x.id).sort(), ['hulu', 'notion', 'spotify']); assert.doesNotMatch(await b.locator('.main').innerText(), /not in your Google Drive yet/);
+  await b.evaluate(() => { localStorage.removeItem('subs.autosync'); location.hash = '#/'; }); await b.reload();
+  await b.waitForFunction(() => /Spotify/.test((document.querySelector('.rows') || {}).textContent || ''), null, { timeout: 15000 });
+  await b.click('.nav .plus'); await b.click('.sheet [data-sheet=sub]'); await b.fill('[name=name]', 'Notion'); await b.fill('[name=price]', '10'); await b.click('.sheet button[type=submit]'); await b.waitForSelector('.detail');
+  await b.waitForFunction(() => { const s = JSON.parse(localStorage.getItem('subs.v1')); return s.syncedAt >= s.updatedAt; }, null, { timeout: 10000 });
+  assert.deepEqual(drive.body.subs.map(x => x.id).sort(), ['hulu', 'notion', 'spotify']); await b.click('.back'); await b.waitForSelector('.rows'); assert.doesNotMatch(await b.locator('.main').innerText(), /not in your Google Drive yet/);
   await b.evaluate(() => { location.hash = '#/settings'; }); await b.waitForSelector('.limit'); await b.click('[data-sheet=signout]'); assert.match(await b.locator('.sheet').innerText(), /Log out\?[\s\S]*stays in your Google Drive/);
   await b.click('.sheet [data-act=erase]'); await b.waitForSelector('.gate [data-act=google]'); assert.equal(await b.evaluate(() => localStorage.getItem('subs.v1')), null, 'logging out leaves nothing on the device');
   await b.context().close();
+});
+await ok('on an iPhone the sync on opening makes the trip itself and still needs no tap', async () => {
+  const c = await device(false, 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1');
+  await c.click('[data-act=google]'); await c.waitForSelector('.rows .row', { timeout: 15000 }); await c.click('.sheet [data-act=close]');
+  drive.body.subs.push({ ...drive.body.subs[0], id: 'hulu2', serviceId: null, name: 'Gym Pass', price: 30 }); drive.body.updatedAt = Date.now(); const before = drive.scopes.length;
+  await c.evaluate(() => localStorage.removeItem('subs.autosync')); await c.reload(); await c.waitForFunction(() => /Gym Pass/.test((document.querySelector('.rows') || {}).textContent || ''), null, { timeout: 15000 });
+  assert.equal(drive.scopes.length, before + 1, 'one quiet trip to Google');
+  await c.reload(); await c.waitForSelector('.rows .row'); assert.equal(drive.scopes.length, before + 1, 'and not again within two minutes');
+  await c.context().close();
 });
 await ok('data saved by the first version is cleaned up: store mail is not a membership, old offers are dropped', async () => {
   const c = await browser.newContext({ viewport: { width: 390, height: 844 } }); await c.route(/fonts\.|google\.com\/s2|er-api/, r => r.abort()); const pg = await c.newPage(); await pg.goto(URL0);

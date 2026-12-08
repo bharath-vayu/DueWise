@@ -7,6 +7,7 @@ import * as G from './gmail.js';
 import * as Y from './sync.js';
 import { GOOGLE_CLIENT_ID } from './config.js';
 
+const RELAY = G.relayIfFramed();   // true when this copy only exists to pass Google's answer to the real page
 const root = document.getElementById('app');
 const toastEl = Object.assign(document.createElement('div'), { id: 'toast' }); toastEl.setAttribute('role', 'status');
 const busyEl = Object.assign(document.createElement('div'), { id: 'busy', hidden: true, innerHTML: '<span class="spinner"></span><span></span>' });
@@ -290,7 +291,7 @@ ${st().profile.google ? `<div><span class="k2"><span>Saved to your Google Drive<
 ${ui.bio && st().lock.on && !st().lock.credId ? `<div><span class="k2"><span>Face ID is not set up on this device</span><small>Right now it asks for your passcode</small></span><button class="btn ghost small" data-act="faceOn">Set up</button></div>` : ''}
 ${st().lock.on ? `<div><span class="k2"><span>Ask again after</span><small>How long the app can be closed before it locks</small></span><button class="btn ghost small" data-act="lockAfter">${GRACE[s.lockAfter] || GRACE[0]}</button></div>` : ''}
 <div><span>Passcode</span><button class="btn ghost small" data-act="sheet" data-sheet="pin">${st().lock.pinHash ? 'Change' : 'Set'}</button></div>
-${st().profile.google ? `<div><span class="k2"><span>Sync when the app opens</span><small>Off by default. It briefly leaves the app to check with Google, which shows as a flicker</small></span><button class="switch" role="switch" ${on(!!s.syncOnOpen)} data-act="flag" data-id="syncOnOpen" aria-label="Sync when the app opens"></button></div>` : ''}
+${st().profile.google ? `<div><span class="k2"><span>Sync when the app opens</span><small>Pulls your data and checks for new mail as the app starts</small></span><button class="switch" role="switch" ${on(s.openSync !== false)} data-act="flag" data-id="openSync" aria-label="Sync when the app opens"></button></div>` : ''}
 <div><span>Alert me at 70%</span><button class="switch" role="switch" ${on(s.alert70)} data-act="flag" data-id="alert70" aria-label="Alert me at 70 percent"></button></div>
 <div><span>Alert me when I go over</span><button class="switch" role="switch" ${on(s.alertOver)} data-act="flag" data-id="alertOver" aria-label="Alert me when I go over"></button></div>
 </div>
@@ -438,22 +439,22 @@ function unlocked() { ui.locked = false; ui.pinMode = false; ui.err = ''; if (st
 async function tryFace(quiet) { const ok = await L.verify(st().lock.credId); if (ok) unlocked(); else if (!quiet) { ui.err = 'Face ID did not go through. Try again or use your passcode.'; render(); } }
 function afterUnlock() {
   if (pendingAuth) { const a = pendingAuth; pendingAuth = null; if (a.purpose === 'gmail') runScan(a.token); else runSignIn(a.token, a.quiet, a.mail); }
-  else autoSync();
+
   S.updateRate().then(ch => { if (ch && !ui.sheet) render(); });
   const { limit, pct } = limitLook(), s = st().settings;
   if (limit && s.alertDay !== t0()) { const msg = pct > 1 && s.alertOver ? 'You are over your monthly limit.' : pct >= 0.7 && pct <= 1 && s.alert70 ? 'You are at ' + Math.round(pct * 100) + '% of your monthly limit.' : ''; if (msg) { toast(msg); s.alertDay = t0(); S.save(); } }
 }
 // After "Continue with Google": find out who it is, fetch the copy in their Drive, join it with this device, save it back.
-// A quick, silent round trip to Google when the app opens, so this device and the Drive copy agree without tapping anything.
-// At most once every 6 hours, or every 10 minutes while this device holds changes that are not saved yet. If Google wants the person
-// to do something, it fails quietly and the Sync now button is still there.
-function autoSync() {
-  const p = st().profile; if (!GOOGLE_CLIENT_ID || framed || !p || !p.google || !st().settings.syncOnOpen || !navigator.onLine) return;
-  let last = 0; try { last = +localStorage.getItem('subs.autosync') || 0; } catch (e) { return; }
-  if (Date.now() - last < (st().updatedAt > st().syncedAt ? 10 : 360) * 60000) return;
-  try { localStorage.setItem('subs.autosync', String(Date.now())); } catch (e) { return; }
-  stamp(); G.startAuth(GOOGLE_CLIENT_ID, p.email, 'signin', true);
+// Sync by itself when the app opens, with nothing to tap. Where the browser allows it, Google is asked from a hidden frame and the
+// screen never changes. On Safari and every iPhone browser that is blocked, so the page makes the trip itself before anything is drawn,
+// behind a "Syncing" screen. After a failed try it waits 6 hours, and the Sync now button stays available.
+const NO_FRAME_COOKIES = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || (/Safari/.test(navigator.userAgent) && !/Chrome|Chromium|Edg|OPR|Android/.test(navigator.userAgent));
+function openSyncDue() {
+  const p = st().profile; if (!GOOGLE_CLIENT_ID || framed || !p || !p.google || st().loggedOut || st().settings.openSync === false || !navigator.onLine) return false;
+  try { const now = Date.now(), last = +localStorage.getItem('subs.autosync') || 0, failed = +localStorage.getItem('subs.autosyncFail') || 0;
+    if (now - last < 120000 || now - failed < 6 * 3600000) return false; localStorage.setItem('subs.autosync', String(now)); return true; } catch (e) { return false; }
 }
+const syncFailed = () => { try { localStorage.setItem('subs.autosyncFail', String(Date.now())); } catch (e) {} };
 async function runSignIn(token, quiet, mail) {
   let okay = false;
   if (!quiet) busy('Signing in…');
@@ -465,7 +466,7 @@ async function runSignIn(token, quiet, mail) {
     const remote = await Y.pull(token), upload = S.applyRemote(remote.data);
     S.markSynced(upload || !remote.id ? await Y.push(token, S.syncData(), remote.id) : remote.id);
     driveToken = { token, at: Date.now() };
-    try { localStorage.setItem('subs.autosync', String(Date.now())); } catch (e) {}
+    try { localStorage.setItem('subs.autosync', String(Date.now())); localStorage.removeItem('subs.autosyncFail'); } catch (e) {}
     const n = st().subs.filter(x => !x.sample).length; if (!quiet) toast('Signed in as ' + who.email + (n ? '. ' + plural(n, 'subscription') + ' in sync.' : '.'));
     if (!(p && p.google) && !st().lock.pinHash) ui.sheet = { type: 'setlock' };   // offered once, at the first sign-in
     okay = true;
@@ -632,13 +633,24 @@ document.addEventListener('visibilitychange', () => {
 
 // ---------- start ----------
 let lastDay = S.today();
-S.load();
-const auth = G.finishAuth();
-if (auth && auth.token) pendingAuth = auth;
-ui.locked = !!(st().profile && (st().loggedOut || (st().lock.on && !(auth && returning()) && !(st().settings.lockAfter > 0 && away() < st().settings.lockAfter * 60000))));
-render();
-if (auth && auth.error) toast(auth.error);
-if (ui.locked && ui.bio && st().lock.credId && !st().loggedOut) tryFace(true);
-else if (st().profile && !ui.locked) afterUnlock();
-else if (!st().profile && pendingAuth && pendingAuth.purpose === 'signin') { const a = pendingAuth; pendingAuth = null; runSignIn(a.token, a.quiet, a.mail); }
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+(() => {
+  if (RELAY) return;
+  S.load();
+  const auth = G.finishAuth();
+  if (auth && auth.token) pendingAuth = auth;
+  if (auth && auth.quietFail) syncFailed();
+  const due = !auth && openSyncDue();
+  if (due && NO_FRAME_COOKIES) {   // leave for Google before drawing anything; it sends the page straight back
+    document.documentElement.className = st().settings.theme === 'light' ? 'light' : '';
+    root.innerHTML = `<div class="gate"><span class="brand">DUEWISE</span><div class="gate-mid"><span class="spinner" style="border-color:var(--track);border-top-color:var(--text)"></span><p class="sub" style="font-size:15px">Syncing…</p></div></div>`;
+    return G.startAuth(GOOGLE_CLIENT_ID, st().profile.email, 'signin', true);
+  }
+  ui.locked = !!(st().profile && (st().loggedOut || (st().lock.on && !(auth && !auth.quiet && returning()) && !(st().settings.lockAfter > 0 && away() < st().settings.lockAfter * 60000))));
+  render();
+  if (auth && auth.error) toast(auth.error);
+  if (ui.locked && ui.bio && st().lock.credId && !st().loggedOut) tryFace(true);
+  else if (st().profile && !ui.locked) afterUnlock();
+  else if (!st().profile && pendingAuth && pendingAuth.purpose === 'signin') { const a = pendingAuth; pendingAuth = null; runSignIn(a.token, a.quiet, a.mail); }
+  if (due) G.silentToken(GOOGLE_CLIENT_ID, st().profile.email).then(t => { if (!t) return syncFailed(); if (ui.locked) pendingAuth = { token: t.token, purpose: 'signin', quiet: true, mail: t.mail }; else runSignIn(t.token, true, t.mail); });
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();

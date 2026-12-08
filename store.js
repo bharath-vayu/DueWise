@@ -5,7 +5,7 @@ import * as D from './detect.js';
 const KEY = 'subs.v1';
 const blank = () => ({
   v: 2, profile: null, lock: { on: false, credId: '', pinHash: '', pinSalt: '' },
-  settings: { theme: 'dark', limit: 300, alert70: true, alertOver: true, lockAfter: 0, syncOnOpen: false, rate: 90, rateDate: '', rateAuto: true, clientId: '' },
+  settings: { theme: 'dark', limit: 300, alert70: true, alertOver: true, lockAfter: 0, openSync: true, rate: 90, rateDate: '', rateAuto: true, clientId: '' },
   subs: [], offers: [], ledger: [], ignored: [], emails: [], cards: [], merchants: {}, sectionNames: {}, hidden: [], lastData: '', updatedAt: 0, syncedAt: 0, driveId: ''
 });
 

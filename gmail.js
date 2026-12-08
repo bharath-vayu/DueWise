@@ -9,14 +9,37 @@ export const redirectUri = () => location.origin + location.pathname.replace(/in
 // Leave for Google's consent page. The page reloads when Google sends the person back.
 // purpose 'signin' asks once for everything the main account needs: who the person is, the app's own Drive folder, and reading mail.
 // purpose 'gmail' asks only to read mail, for extra inboxes.
+const newNonce = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
 // silent: ask Google not to show anything. It answers at once, with access if the person is still signed in and has agreed before, or with an error.
-export function startAuth(clientId, hint, purpose = 'gmail', silent = false) {
-  const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
-  sessionStorage.setItem('subs.oauth', nonce + '|' + purpose + '|' + (silent ? 'quiet' : ''));
+function authUrl(clientId, hint, purpose, silent, nonce) {
   const p = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri(), response_type: 'token', scope: SCOPES[purpose], state: nonce });
   if (hint) p.set('login_hint', hint); else p.set('prompt', 'select_account');
   if (silent) p.set('prompt', 'none');
-  location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + p);
+  return 'https://accounts.google.com/o/oauth2/v2/auth?' + p;
+}
+export function startAuth(clientId, hint, purpose = 'gmail', silent = false) {
+  const nonce = newNonce();
+  sessionStorage.setItem('subs.oauth', nonce + '|' + purpose + '|' + (silent ? 'quiet' : ''));
+  location.assign(authUrl(clientId, hint, purpose, silent, nonce));
+}
+
+// The same silent question to Google, asked from a hidden frame so the screen never changes. Google answers by loading this app's own
+// address inside the frame, and that copy hands the answer to the real page (relayIfFramed). Browsers that block cross-site cookies in
+// frames (Safari, every iPhone browser) cannot do this; there the page itself has to make the trip.
+export function relayIfFramed() {
+  let mine = false; try { mine = window.parent !== window && window.parent.location.origin === location.origin; } catch (e) {}
+  if (!mine || !/^#(access_token|error|state)=/.test(location.hash)) return false;
+  window.parent.postMessage({ duewiseAuth: location.hash.slice(1) }, location.origin); return true;
+}
+export function silentToken(clientId, hint) {
+  return new Promise(resolve => {
+    const nonce = newNonce(), frame = document.createElement('iframe'); let done = false;
+    const finish = v => { if (done) return; done = true; removeEventListener('message', onMsg); frame.remove(); resolve(v); };
+    const onMsg = e => { if (e.origin !== location.origin || !e.data || typeof e.data.duewiseAuth !== 'string') return; const p = new URLSearchParams(e.data.duewiseAuth);
+      finish(p.get('state') === nonce && p.get('access_token') ? { token: p.get('access_token'), mail: /gmail\.readonly/.test(p.get('scope') || '') } : null); };
+    addEventListener('message', onMsg); setTimeout(() => finish(null), 8000);
+    frame.hidden = true; frame.setAttribute('aria-hidden', 'true'); frame.src = authUrl(clientId, hint, 'signin', true, nonce); document.body.append(frame);
+  });
 }
 
 // Called on every load. If Google just sent the person back, return { token, purpose } or { error }; otherwise null.
