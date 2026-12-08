@@ -314,10 +314,10 @@ const GLOGO = '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24
 function welcome() {
   const pod = (id, l, t, sz, rot) => `<div class="pod" style="left:${l}px;top:${t}px;width:${sz}px;height:${sz}px;border-radius:${Math.round(sz / 3)}px;transform:rotate(${rot}deg)">${tile({ serviceId: id, name: service(id).name })}</div>`;
   if (ui.creating) return `<div class="gate"><span class="brand">DUEWISE</span><form class="stack" data-form="profile" style="margin-top:36px">
-<h1 class="h1">Create your account</h1>${IOS_HINT}<p class="sub">The account lives on this device. The passcode is your backup for when Face ID is not available.</p>
-<label class="field">Your name<input name="name" required maxlength="40" autocomplete="given-name"></label>
-<label class="field">Passcode (4 to 8 digits)<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" required autocomplete="new-password"></label>
-<label class="field">Passcode again<input name="pin2" type="password" inputmode="numeric" pattern="[0-9]{4,8}" required autocomplete="new-password"></label>
+<h1 class="h1">Create your account</h1>${IOS_HINT}<p class="sub">Pick a username and a passcode of at least 6 digits. This account stays on this device and does not sync. The passcode opens the app, and is the backup when Face ID is not available.</p>
+<label class="field">Username<input name="name" required maxlength="40" autocomplete="nickname" autocapitalize="words"></label>
+<label class="field">Passcode (6 to 8 digits)<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{6,8}" required autocomplete="new-password"></label>
+<label class="field">Passcode again<input name="pin2" type="password" inputmode="numeric" pattern="[0-9]{6,8}" required autocomplete="new-password"></label>
 ${ui.err ? `<span class="err" role="alert">${esc(ui.err)}</span>` : ''}
 <button class="btn" type="submit">Create account</button><button class="btn ghost" type="button" data-act="createBack">Back</button></form></div>`;
   return `<div class="gate"><span class="brand">DUEWISE</span>
@@ -379,9 +379,9 @@ ${err}<button class="btn" type="submit">Save and connect Gmail</button></form>`;
   else if (sh.type === 'merchant') { const all = S.purchases().filter(p => p.key === sh.id), p = all[all.length - 1]; if (!p) return '';
     body = `<form data-form="merchant"><h2>${esc(p.name)}</h2><p class="muted">${plural(all.length, 'purchase')} found. Choose the section this shop belongs to. It is remembered for future purchases.</p><label class="field">Section<input name="name" required maxlength="40" list="sec-list" value="${esc(S.sectionOf(p))}" autocomplete="off"></label><datalist id="sec-list">${S.spending('0000-00-00', '9999-99-99').sections.map(n => `<option value="${esc(n)}">`).join('')}</datalist>${err}<button class="btn" type="submit">Save</button><button class="btn ghost danger" type="button" data-act="hideMerchant" data-id="${esc(p.key)}">Not a purchase, hide it</button></form>`; }
   else if (sh.type === 'name') body = `<form data-form="name"><h2>Your name</h2><p class="muted">Shown in the menu and on the lock screen.</p><label class="field">Name<input name="name" required maxlength="40" value="${esc(st().profile.name || '')}" placeholder="${esc(st().profile.email || '')}" autocomplete="nickname"></label><button class="btn" type="submit">Save</button></form>`;
-  else if (sh.type === 'setlock') body = `<form data-form="setlock"><h2>Lock Duewise on this device</h2><p class="muted">Choose a passcode. ${ui.bio ? 'Face ID is offered next, and the passcode is its backup.' : 'It is asked each time the app opens. Face ID works from the Home Screen icon.'}</p><label class="field">Passcode (4 to 8 digits)<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" required autocomplete="new-password"></label>${err}<button class="btn" type="submit">Save</button><button class="btn ghost" type="button" data-act="close">Not now</button></form>`;
+  else if (sh.type === 'setlock') body = `<form data-form="setlock"><h2>Lock Duewise on this device</h2><p class="muted">Choose a passcode. ${ui.bio ? 'Face ID is offered next, and the passcode is its backup.' : 'It is asked each time the app opens. Face ID works from the Home Screen icon.'}</p><label class="field">Passcode (6 to 8 digits)<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{6,8}" required autocomplete="new-password"></label>${err}<button class="btn" type="submit">Save</button><button class="btn ghost" type="button" data-act="close">Not now</button></form>`;
   else if (sh.type === 'signout') body = `<h2>Log out?</h2><p class="muted">This removes Duewise data and the passcode from this device. Your data stays in your Google Drive and comes back when you sign in again.${st().updatedAt > st().syncedAt ? ' <b class="soon">You have changes that are not synced yet. Tap Sync now first or they are lost.</b>' : ''}</p><button class="btn danger ghost" data-act="erase">Log out</button><button class="btn ghost" data-act="close">Cancel</button>`;
-  else if (sh.type === 'pin') body = `<form data-form="pin"><h2>Change passcode</h2><label class="field">Current passcode<input name="old" type="password" inputmode="numeric" required autocomplete="current-password"></label><label class="field">New passcode (4 to 8 digits)<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" required autocomplete="new-password"></label>${err}<button class="btn" type="submit">Save</button></form>`;
+  else if (sh.type === 'pin') body = `<form data-form="pin"><h2>Change passcode</h2><label class="field">Current passcode<input name="old" type="password" inputmode="numeric" required autocomplete="current-password"></label><label class="field">New passcode (6 to 8 digits)<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{6,8}" required autocomplete="new-password"></label>${err}<button class="btn" type="submit">Save</button></form>`;
   return `<div class="scrim" data-scrim><div class="sheet" role="dialog" aria-modal="true">${body}</div></div>`;
 }
 
@@ -537,7 +537,7 @@ const actions = {
 const forms = {
   async profile(fd) {
     const name = String(fd.get('name')).trim(), pin = String(fd.get('pin'));
-    if (!/^\d{4,8}$/.test(pin)) { ui.err = 'The passcode must be 4 to 8 digits.'; return render(); }
+    if (!/^\d{6,8}$/.test(pin)) { ui.err = 'The passcode must be 6 to 8 digits.'; return render(); }
     if (pin !== fd.get('pin2')) { ui.err = 'The two passcodes do not match.'; return render(); }
     const h = await L.hashPin(pin);
     S.state.profile = { name, created: t0() }; S.state.lock = { on: true, credId: '', pinHash: h.hash, pinSalt: h.salt }; S.save();
@@ -555,13 +555,13 @@ const forms = {
   merchant(fd) { const name = String(fd.get('name')).trim(); if (name) { S.setSection([ui.sheet.id], name); ui.openSection = name; } ui.sheet = null; render(); },
   name(fd) { const n = String(fd.get('name')).trim().slice(0, 40); if (n) { st().profile.name = n; S.save(); } ui.sheet = null; render(); },
   async setlock(fd) {
-    const pin = String(fd.get('pin')); if (!/^\d{4,8}$/.test(pin)) { ui.sheet.err = 'The passcode must be 4 to 8 digits.'; return render(); }
+    const pin = String(fd.get('pin')); if (!/^\d{6,8}$/.test(pin)) { ui.sheet.err = 'The passcode must be 6 to 8 digits.'; return render(); }
     const h = await L.hashPin(pin); S.state.lock = { ...st().lock, on: true, pinHash: h.hash, pinSalt: h.salt }; S.save();
     ui.sheet = ui.bio && !st().lock.credId ? { type: 'face' } : null; if (!ui.sheet) toast('Passcode set.'); render();
   },
   async pin(fd) {
     if (!(await L.checkPin(String(fd.get('old')), st().lock))) { ui.sheet.err = 'The current passcode is wrong.'; return render(); }
-    if (!/^\d{4,8}$/.test(String(fd.get('pin')))) { ui.sheet.err = 'The passcode must be 4 to 8 digits.'; return render(); }
+    if (!/^\d{6,8}$/.test(String(fd.get('pin')))) { ui.sheet.err = 'The passcode must be 6 to 8 digits.'; return render(); }
     const h = await L.hashPin(String(fd.get('pin'))); st().lock.pinHash = h.hash; st().lock.pinSalt = h.salt; S.save(); ui.sheet = null; toast('Passcode changed.'); render();
   },
   sub(fd) {

@@ -10,7 +10,7 @@ if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
 // In a plain browser tab Face ID must not be offered; the lock is the passcode.
-{ const tab = await ctx.newPage(); await tab.route(/fonts\.|google\.com|er-api/, r => r.abort()); await tab.goto(URL0); await tab.click('[data-act=create]'); await tab.fill('[name=name]', 'Tab'); await tab.fill('[name=pin]', '1234'); await tab.fill('[name=pin2]', '1234'); await tab.click('button[type=submit]');
+{ const tab = await ctx.newPage(); await tab.route(/fonts\.|google\.com|er-api/, r => r.abort()); await tab.goto(URL0); await tab.click('[data-act=create]'); await tab.fill('[name=name]', 'Tab'); await tab.fill('[name=pin]', '123456'); await tab.fill('[name=pin2]', '123456'); await tab.click('button[type=submit]');
   await tab.waitForSelector('.empty'); assert.equal(await tab.locator('.sheet').count(), 0, 'no Face ID offer in a browser tab'); await tab.evaluate(() => { location.hash = '#/settings'; }); await tab.waitForSelector('.limit'); assert.match(await tab.locator('.main').innerText(), /Passcode when opening/); assert.match(await tab.locator('.main').innerText(), /Account on this device only[\s\S]*Log out/);
   await tab.reload(); await tab.waitForSelector('form[data-form=unlock]'); assert.equal(await tab.locator('[data-act=face]').count(), 0); await tab.evaluate(() => localStorage.clear()); await tab.close(); console.log('ok  browser tab: passcode only, no Face ID'); }
 await ctx.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));   // from here on, behave like the Home Screen app
@@ -54,9 +54,10 @@ const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
 
 await ok('first open shows sign-up, wrong passcodes are refused', async () => {
   await page.goto(URL0); await page.waitForSelector('.gate'); await shot('01-welcome');
-  await page.click('[data-act=create]'); await page.fill('[name=name]', 'Bharath'); await page.fill('[name=pin]', '1234'); await page.fill('[name=pin2]', '9999'); await page.click('button[type=submit]');
+  await page.click('[data-act=create]'); await page.fill('[name=name]', 'Bharath'); await page.fill('[name=pin]', '123456'); await page.fill('[name=pin2]', '999999'); await page.click('button[type=submit]');
   assert.match(await text('.err'), /do not match/);
-  await page.fill('[name=name]', 'Bharath'); await page.fill('[name=pin]', '1234'); await page.fill('[name=pin2]', '1234'); await page.click('button[type=submit]');
+  await page.fill('[name=name]', 'Bharath'); await page.fill('[name=pin]', '1234'); await page.fill('[name=pin2]', '1234'); await page.click('button[type=submit]'); assert.equal(await page.locator('.gate form').count(), 1, 'a 4-digit passcode is not accepted');
+  await page.fill('[name=name]', 'Bharath'); await page.fill('[name=pin]', '123456'); await page.fill('[name=pin2]', '123456'); await page.click('button[type=submit]');
 });
 await ok('Face ID is offered and can be turned on', async () => {
   await page.waitForSelector('.sheet [data-act=faceOn]'); await page.click('.sheet [data-act=faceOn]');
@@ -152,8 +153,8 @@ await ok('lock: Face ID on open, passcode fallback, switch off in settings', asy
   await page.reload(); await page.waitForSelector('.rows', { timeout: 8000 });   // the fake Face ID says yes
   await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: false });
   await page.reload(); await page.waitForSelector('.lock-ic'); assert.equal(await page.locator('.rows').count(), 0, 'nothing shows behind the lock'); await shot('12-lock');
-  await page.click('[data-act=pinMode]'); await page.fill('[name=pin]', '0000'); await page.click('button[type=submit]'); assert.match(await text('.err'), /Wrong passcode/);
-  await page.fill('[name=pin]', '1234'); await page.click('button[type=submit]'); await page.waitForSelector('.rows');
+  await page.click('[data-act=pinMode]'); await page.fill('[name=pin]', '000000'); await page.click('button[type=submit]'); assert.match(await text('.err'), /Wrong passcode/);
+  await page.fill('[name=pin]', '123456'); await page.click('button[type=submit]'); await page.waitForSelector('.rows');
   await page.evaluate(() => { location.hash = '#/settings'; }); await page.click('[data-act=lockToggle]'); await page.reload(); await page.waitForSelector('.limit');
   assert.equal(await page.locator('.lock-ic').count(), 0, 'with the switch off it opens straight in');
 });
@@ -197,7 +198,7 @@ await ok('Google sign-in creates the account and saves to Drive', async () => {
   await a.click('[data-act=google]'); await a.waitForSelector('.sheet form[data-form=setlock]', { timeout: 15000 }); assert.match(await toastOf(a), /Signed in as bharath\.test@gmail\.com/);
   assert.match(drive.scopes[0], /drive\.appdata/); assert.match(drive.scopes[0], /gmail\.readonly/, 'one Google prompt covers sign-in and reading mail');
   await a.waitForFunction(() => { const e = JSON.parse(localStorage.getItem('subs.v1')).emails[0]; return e && e.email === 'bharath.test@gmail.com' && e.rules === 3; }, null, { timeout: 10000 });   // its inbox was read right after sign-in, with no second prompt
-  await a.fill('[name=pin]', '2468'); await a.click('.sheet button[type=submit]'); await a.waitForSelector('.sheet [data-act=faceOn]'); await a.click('.sheet [data-act=close]');
+  await a.fill('[name=pin]', '246802'); await a.click('.sheet button[type=submit]'); await a.waitForSelector('.sheet [data-act=faceOn]'); await a.click('.sheet [data-act=close]');
   await a.click('.empty [data-sheet=sub]'); await a.fill('[name=name]', 'Hulu'); await a.fill('[name=price]', '9.99'); await a.click('.sheet button[type=submit]'); await a.waitForSelector('.detail');
   await a.waitForFunction(() => { const s = JSON.parse(localStorage.getItem('subs.v1')); return s.syncedAt >= s.updatedAt && s.driveId === 'f1'; }, null, { timeout: 10000 });
   assert.equal(drive.body.subs.length, 1); assert.equal(drive.body.subs[0].id, 'hulu'); assert.equal(drive.body.lock, undefined, 'the passcode never leaves the device'); assert.equal(drive.body.profile.email, 'bharath.test@gmail.com');
@@ -226,12 +227,12 @@ await ok('data saved by the first version is cleaned up: store mail is not a mem
   await pg.reload(); await pg.waitForSelector('.rows .row'); const rows = await pg.locator('.rows').innerText();
   assert.doesNotMatch(rows, /Amazon Prime/); assert.match(rows, /Uber One[\s\S]*\$9\.99/); assert.match(rows, /Netflix[\s\S]*\$17\.99/);
   await pg.evaluate(() => { location.hash = '#/offers'; }); await pg.waitForSelector('.empty'); assert.match(await pg.locator('.main').innerText(), /No offers right now/);
-  await pg.click('.nav a[href="#/"]'); await pg.evaluate(() => { location.hash = '#/settings'; }); await pg.waitForSelector('.limit'); await pg.click('[data-act=lockToggle]'); await pg.fill('.sheet [name=pin]', '1357'); await pg.click('.sheet button[type=submit]');
+  await pg.click('.nav a[href="#/"]'); await pg.evaluate(() => { location.hash = '#/settings'; }); await pg.waitForSelector('.limit'); await pg.click('[data-act=lockToggle]'); await pg.fill('.sheet [name=pin]', '135790'); await pg.click('.sheet button[type=submit]');
   await pg.waitForSelector('[data-act=lockAfter]'); assert.match(await pg.locator('[data-act=lockAfter]').innerText(), /Every time/); await pg.reload(); await pg.waitForSelector('form[data-form=unlock]');
-  for (let k = 0; k < 5; k++) { await pg.fill('[name=pin]', '0000'); await pg.click('button[type=submit]'); await pg.waitForFunction(() => document.querySelector('.err') && document.querySelector('[name=pin]').value === ''); }
-  await pg.reload(); await pg.fill('[name=pin]', '1357'); await pg.click('button[type=submit]'); assert.match(await pg.locator('.err').innerText(), /Too many tries/, 'the lockout survives a reload');
+  for (let k = 0; k < 5; k++) { await pg.fill('[name=pin]', '000000'); await pg.click('button[type=submit]'); await pg.waitForFunction(() => document.querySelector('.err') && document.querySelector('[name=pin]').value === ''); }
+  await pg.reload(); await pg.fill('[name=pin]', '135790'); await pg.click('button[type=submit]'); assert.match(await pg.locator('.err').innerText(), /Too many tries/, 'the lockout survives a reload');
   await pg.evaluate(() => { const s = JSON.parse(localStorage.getItem('subs.v1')); s.lock.until = 0; s.lock.fails = 0; localStorage.setItem('subs.v1', JSON.stringify(s)); }); await pg.reload();
-  await pg.fill('[name=pin]', '1357'); await pg.click('button[type=submit]'); await pg.waitForSelector('.limit'); await pg.click('[data-act=lockAfter]'); assert.match(await pg.locator('[data-act=lockAfter]').innerText(), /15 minutes/);
+  await pg.fill('[name=pin]', '135790'); await pg.click('button[type=submit]'); await pg.waitForSelector('.limit'); await pg.click('[data-act=lockAfter]'); assert.match(await pg.locator('[data-act=lockAfter]').innerText(), /15 minutes/);
   await pg.reload(); await pg.waitForSelector('.limit'); assert.equal(await pg.locator('form[data-form=unlock]').count(), 0, 'within the chosen time it opens without asking');
   await c.close();
 });
