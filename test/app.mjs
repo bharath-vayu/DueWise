@@ -9,6 +9,11 @@ const URL0 = 'http://localhost:8099/', SHOTS = process.env.SHOTS || '';
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+// In a plain browser tab Face ID must not be offered; the lock is the passcode.
+{ const tab = await ctx.newPage(); await tab.route(/fonts\.|google\.com|er-api/, r => r.abort()); await tab.goto(URL0); await tab.click('[data-act=create]'); await tab.fill('[name=name]', 'Tab'); await tab.fill('[name=pin]', '1234'); await tab.fill('[name=pin2]', '1234'); await tab.click('button[type=submit]');
+  await tab.waitForSelector('.empty'); assert.equal(await tab.locator('.sheet').count(), 0, 'no Face ID offer in a browser tab'); await tab.click('.top a[aria-label=Settings]'); assert.match(await tab.locator('.kv').first().innerText(), /Passcode when opening/);
+  await tab.reload(); await tab.waitForSelector('form[data-form=unlock]'); assert.equal(await tab.locator('[data-act=face]').count(), 0); await tab.evaluate(() => localStorage.clear()); await tab.close(); console.log('ok  browser tab: passcode only, no Face ID'); }
+await ctx.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));   // from here on, behave like the Home Screen app
 const page = await ctx.newPage();
 const errors = []; page.on('pageerror', e => errors.push(String(e))); page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|net::ERR/.test(m.text())) errors.push(m.text()); });
 let n = 0; const ok = async (name, fn) => { await fn(); n++; console.log('ok  ' + name); };

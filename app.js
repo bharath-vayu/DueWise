@@ -11,12 +11,15 @@ const busyEl = Object.assign(document.createElement('div'), { id: 'busy', hidden
 document.body.append(toastEl, busyEl);
 
 const wideQ = matchMedia('(min-width: 960px)');
-const ui = { locked: false, pinMode: false, err: '', sheet: null, sel: '', openCard: null, month: 0, bio: !!window.PublicKeyCredential, creating: false };
+const ui = { locked: false, pinMode: false, err: '', sheet: null, sel: '', openCard: null, month: 0, bio: false, creating: false };
 let pendingToken = null, toastTimer = 0, lastTotal = null, hiddenAt = 0, fails = 0, blockedUntil = 0;
 const logoOK = new Set(), logoBad = new Set();
 // Inside another page's frame (a preview), Google sign-in and file downloads are blocked by the browser.
 const framed = (() => { try { return window.top !== window; } catch (e) { return true; } })(), FRAMED = 'This only works when the app is opened at its own address, not inside a preview.';
 // On iPhone and iPad, Safari and the Home Screen icon keep separate storage, so an account made in one is not in the other.
+// Face ID is only used when the app runs from its Home Screen (or installed) icon, never in a browser tab.
+const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+ui.bio = installed && !!window.PublicKeyCredential;
 const iosTab = (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) && navigator.standalone !== true && !framed;
 const IOS_HINT = iosTab ? `<div class="box warn" style="margin-bottom:14px"><b class="hd">Add it to your Home Screen first</b><span>Tap Share, then Add to Home Screen, and create your account from the Duewise icon. Safari and the icon do not share data, so an account made here will not show up there.</span></div>` : '';
 
@@ -247,7 +250,7 @@ function settings() {
 <div class="key"><i style="background:#FF5A5F"></i><div><b class="today">Red · over</b><span>Above ${usd(limit)} a month</span></div></div></div>
 <div class="kv">
 <div><span>Appearance</span><button class="btn ghost small" data-act="theme">${s.theme === 'light' ? 'Light' : 'Dark'}</button></div>
-<div><span class="k2"><span>${ui.bio ? 'Face ID when opening' : 'Passcode when opening'}</span><small>Off means it opens straight to home</small></span><button class="switch" role="switch" ${on(st().lock.on)} data-act="lockToggle" aria-label="Lock when opening"></button></div>
+<div><span class="k2"><span>${ui.bio ? 'Face ID when opening' : 'Passcode when opening'}</span><small>${ui.bio ? 'Off means it opens straight to home' : 'Face ID works from the Home Screen icon. Off means it opens straight to home'}</small></span><button class="switch" role="switch" ${on(st().lock.on)} data-act="lockToggle" aria-label="Lock when opening"></button></div>
 ${ui.bio && st().lock.on && !st().lock.credId ? `<div><span class="k2"><span>Face ID is not set up on this device</span><small>Right now it asks for your passcode</small></span><button class="btn ghost small" data-act="faceOn">Set up</button></div>` : ''}
 <div><span>Passcode</span><button class="btn ghost small" data-act="sheet" data-sheet="pin">Change</button></div>
 <div><span>Alert me at 70%</span><button class="switch" role="switch" ${on(s.alert70)} data-act="flag" data-id="alert70" aria-label="Alert me at 70 percent"></button></div>
@@ -281,17 +284,17 @@ ${ui.err ? `<span class="err" role="alert">${esc(ui.err)}</span>` : ''}
   return `<div class="gate"><span class="brand">DUEWISE</span>
 <div class="pods" aria-hidden="true">${pod('netflix', 150, 16, 84, -14)}${pod('youtube', 208, 86, 116, 12)}${pod('claude', 44, 150, 98, -9)}${pod('spotify', 118, 216, 124, -4)}</div>
 <p style="text-align:center;font-size:17px;line-height:1.45;margin-bottom:8px">Find every subscription across your email and cards, and see what you pay each month.</p>
-<p class="sub" style="text-align:center;margin-bottom:20px">After the first sign-in, you unlock with Face ID.</p>
+<p class="sub" style="text-align:center;margin-bottom:20px">${installed ? 'After the first sign-in, you unlock with Face ID.' : 'Face ID unlock works once the app is on your Home Screen. In the browser it uses your passcode.'}</p>
 ${ui.err ? `<span class="err" role="alert" style="text-align:center;margin-bottom:10px">${esc(ui.err)}</span>` : ''}${IOS_HINT}
 <div class="stack"><button class="btn" data-act="create">Create account</button><label class="btn ghost" style="cursor:pointer">Sign in with a backup file<input type="file" accept=".json,application/json" data-change="restore" hidden></label></div></div>`;
 }
 function lockScreen() {
-  const face = st().lock.credId && !ui.pinMode;
+  const face = ui.bio && st().lock.credId && !ui.pinMode;
   return `<div class="gate"><span class="brand">DUEWISE</span><div class="gate-mid"><span class="lock-ic">${svg('lock', 56, 1.8)}</span>
 <h1 class="h1" style="font-size:28px">Welcome back${st().profile.name ? ', ' + esc(st().profile.name) : ''}</h1><p class="sub" style="max-width:280px;font-size:15px">Your subscriptions stay locked until it's you.</p></div>
 ${face ? `<div class="stack">${ui.err ? `<span class="err" role="alert" style="text-align:center">${esc(ui.err)}</span>` : ''}<button class="btn" data-act="face">Unlock with Face ID</button><button class="btn ghost" data-act="pinMode">Use passcode instead</button></div>`
     : `<form class="stack" data-form="unlock"><label class="field">Passcode<input name="pin" type="password" inputmode="numeric" autocomplete="current-password" required autofocus></label>${ui.err ? `<span class="err" role="alert">${esc(ui.err)}</span>` : ''}
-<button class="btn" type="submit">Unlock</button>${st().lock.credId ? `<button class="btn ghost" type="button" data-act="face">Use Face ID</button>` : ''}<button class="link" type="button" data-act="sheet" data-sheet="erase">Forgot the passcode?</button></form>`}</div>`;
+<button class="btn" type="submit">Unlock</button>${ui.bio && st().lock.credId ? `<button class="btn ghost" type="button" data-act="face">Use Face ID</button>` : ''}<button class="link" type="button" data-act="sheet" data-sheet="erase">Forgot the passcode?</button></form>`}</div>`;
 }
 
 // ---------- sheets ----------
@@ -499,7 +502,7 @@ addEventListener('hashchange', () => { ui.sheet = null; render(); if (!(wideQ.ma
 wideQ.addEventListener('change', render);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
-  if (st().profile && st().lock.on && !ui.locked && hiddenAt && Date.now() - hiddenAt > 120000) { ui.locked = true; ui.sheet = null; ui.pinMode = false; ui.err = ''; render(); if (st().lock.credId) tryFace(true); }
+  if (st().profile && st().lock.on && !ui.locked && hiddenAt && Date.now() - hiddenAt > 120000) { ui.locked = true; ui.sheet = null; ui.pinMode = false; ui.err = ''; render(); if (ui.bio && st().lock.credId) tryFace(true); }
   else if (S.today() !== lastDay) { lastDay = S.today(); S.load(); render(); }
 });
 
@@ -511,6 +514,6 @@ if (auth && auth.token) pendingToken = auth.token;
 ui.locked = !!(st().profile && st().lock.on && !(auth && returning()));
 render();
 if (auth && auth.error) toast(auth.error);
-if (ui.locked && st().lock.credId) tryFace(true);
+if (ui.locked && ui.bio && st().lock.credId) tryFace(true);
 else if (st().profile && !ui.locked) afterUnlock();
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
