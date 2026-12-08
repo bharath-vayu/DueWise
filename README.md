@@ -10,7 +10,8 @@ Live: https://bharath-vayu.github.io/DueWise/
 - **Card statements.** Download transactions as CSV from the bank or card site and import the file. Charges that repeat on a weekly, monthly, quarterly or yearly cycle at a steady price become subscriptions. Known services (Netflix, Spotify, JioHotstar and about 60 more) are recognised by name.
 - **Gmail.** Read-only scan of receipts, trial notices, cancellation emails, price notices and promo emails. Needs a free Google OAuth client ID that you create once; the steps are in the app under Settings, Gmail connection.
 - **Cancelling.** The app cannot cancel for you. The button opens the service's own account page. After you say you cancelled, the subscription shows "waiting for bank" until a later scan or statement shows no new charge.
-- **Lock.** Face ID, Touch ID or Windows Hello through a passkey on the device, with a passcode as backup. This is a screen lock; the saved data is not encrypted.
+- **Sign in with Google.** Optional. The account's data is saved as one file in the hidden app folder of the person's own Google Drive, so the same account works in Safari, the Home Screen app and other devices. Needs the Google client ID in `config.js`. Changes sync on sign-in, on Sync now, and for the hour after signing in.
+- **Lock.** Face ID, Touch ID or Windows Hello through a passkey on the device, with a passcode as backup. Face ID is only used when the app runs from its Home Screen or installed icon. This is a screen lock; the saved data is not encrypted.
 
 ## What this version does not do
 
@@ -27,6 +28,8 @@ Live: https://bharath-vayu.github.io/DueWise/
 - `detect.js`: statement parsing, recurring-charge detection, email reading, merging
 - `catalog.js`: known services
 - `gmail.js`: Google sign-in round trip and Gmail API calls
+- `sync.js`: who signed in, and the Drive copy
+- `config.js`: the Google client ID
 - `lock.js`: passkey and passcode
 - `sw.js`, `manifest.webmanifest`, icons: install to home screen, open offline
 
@@ -38,4 +41,4 @@ python3 -m http.server 8099 &
 node test/app.mjs
 ```
 
-The browser test stands in local fakes for Google sign-in, the Gmail API, the exchange-rate service and Face ID. A scan against a real inbox has not been run by these tests.
+The browser test stands in local fakes for Google sign-in, the Gmail API, Google Drive, the exchange-rate service and Face ID. A real inbox scan and a real Drive sync have not been run by these tests.

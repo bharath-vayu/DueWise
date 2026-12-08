@@ -3,28 +3,29 @@
 import { CATALOG } from './catalog.js';
 import { iso } from './detect.js';
 
-const SCOPE = 'https://www.googleapis.com/auth/gmail.readonly', API = 'https://gmail.googleapis.com/gmail/v1/users/me/';
+const SCOPES = { gmail: 'https://www.googleapis.com/auth/gmail.readonly', signin: 'openid email profile https://www.googleapis.com/auth/drive.appdata' }, API = 'https://gmail.googleapis.com/gmail/v1/users/me/';
 export const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/, '');
 
 // Leave for Google's consent page. The page reloads when Google sends the person back.
-export function startAuth(clientId, hint) {
+// purpose 'gmail' asks to read mail; 'signin' asks only for who the person is and the app's own Drive folder.
+export function startAuth(clientId, hint, purpose = 'gmail') {
   const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
-  sessionStorage.setItem('subs.oauth', nonce);
-  const p = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri(), response_type: 'token', scope: SCOPE, state: nonce, include_granted_scopes: 'true' });
+  sessionStorage.setItem('subs.oauth', nonce + '|' + purpose);
+  const p = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri(), response_type: 'token', scope: SCOPES[purpose], state: nonce });
   if (hint) p.set('login_hint', hint); else p.set('prompt', 'select_account');
   location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + p);
 }
 
-// Called on every load. If Google just sent the person back, return { token } or { error }; otherwise null.
+// Called on every load. If Google just sent the person back, return { token, purpose } or { error }; otherwise null.
 export function finishAuth() {
   const h = location.hash;
   if (!/^#(access_token|error|state)=/.test(h)) return null;
-  const p = new URLSearchParams(h.slice(1)), nonce = sessionStorage.getItem('subs.oauth');
+  const p = new URLSearchParams(h.slice(1)), [nonce, purpose] = (sessionStorage.getItem('subs.oauth') || '').split('|');
   sessionStorage.removeItem('subs.oauth');
-  history.replaceState(null, '', location.pathname + location.search + '#/accounts');
+  history.replaceState(null, '', location.pathname + location.search + (purpose === 'gmail' ? '#/accounts' : '#/'));
   if (p.get('error')) return { error: p.get('error') === 'access_denied' ? 'Google sign-in was cancelled.' : 'Google sign-in failed: ' + p.get('error') };
   if (!nonce || p.get('state') !== nonce) return { error: 'Google sign-in could not be checked. Try again.' };
-  return p.get('access_token') ? { token: p.get('access_token') } : { error: 'Google did not return access.' };
+  return p.get('access_token') ? { token: p.get('access_token'), purpose } : { error: 'Google did not return access.' };
 }
 
 async function api(token, path) {

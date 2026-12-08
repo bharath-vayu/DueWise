@@ -150,6 +150,49 @@ await ok('desktop: rail, list and detail side by side', async () => {
   await shot('14-desktop'); await page.setViewportSize({ width: 820, height: 1180 }); await page.goto(URL0 + '#/'); await page.waitForSelector('.rows'); await shot('15-ipad');
   for (const w of [320, 390]) { await page.setViewportSize({ width: w, height: 800 }); for (const h of ['#/', '#/offers', '#/upcoming', '#/accounts', '#/settings']) { await page.goto(URL0 + h); await page.waitForSelector('.main'); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no sideways scroll at ${w} on ${h}`); } }
 });
+
+// ---- Continue with Google: two "devices" sharing one Drive copy ----
+const drive = { body: null, scopes: [] };
+async function device(standalone) {
+  const c = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  if (standalone) await c.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+  await c.route(/fonts\.|google\.com\/s2|er-api/, r => r.abort());
+  await c.route('**/config.js', r => r.fulfill({ contentType: 'text/javascript', body: "export const GOOGLE_CLIENT_ID = 'test-123.apps.googleusercontent.com';" }));
+  await c.route(/accounts\.google\.com\/o\/oauth2/, r => { const q = new URL(r.request().url()).searchParams; drive.scopes.push(q.get('scope')); assert.equal(q.get('client_id'), 'test-123.apps.googleusercontent.com');
+    r.fulfill({ status: 302, headers: { location: q.get('redirect_uri') + '#access_token=drive-token&token_type=Bearer&expires_in=3599&state=' + q.get('state') } }); });
+  await c.route(/^https:\/\/www\.googleapis\.com/, r => { const req = r.request(), u = new URL(req.url());
+    if (req.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type', 'access-control-allow-methods': 'GET,POST,PATCH' } });
+    assert.equal(req.headers().authorization, 'Bearer drive-token', req.method() + ' ' + req.url());
+    if (u.pathname.endsWith('/userinfo')) return r.fulfill({ json: { email: 'bharath.test@gmail.com', given_name: 'Bharath' } });
+    if (u.pathname.startsWith('/upload/')) { const raw = (req.postDataBuffer() || Buffer.from('')).toString('utf8'), m = raw.match(/name="file"[\s\S]*?\r\n\r\n([\s\S]*?)\r\n--/); drive.body = JSON.parse(m ? m[1] : raw); return r.fulfill({ json: { id: 'f1' } }); }
+    if (u.pathname.endsWith('/files')) { assert.equal(u.searchParams.get('spaces'), 'appDataFolder'); return r.fulfill({ json: { files: drive.body ? [{ id: 'f1' }] : [] } }); }
+    r.fulfill({ json: drive.body }); });
+  const pg = await c.newPage(); pg.on('pageerror', e => errors.push(String(e))); await pg.goto(URL0); return pg;
+}
+const toastOf = pg => pg.locator('#toast').innerText();
+await ok('Google sign-in creates the account and saves to Drive', async () => {
+  const a = await device(true); assert.match(await a.locator('.gate').innerText(), /Continue with Google[\s\S]*Create account without Google/);
+  await a.click('[data-act=google]'); await a.waitForSelector('.sheet form[data-form=setlock]', { timeout: 15000 }); assert.match(await toastOf(a), /Signed in as bharath\.test@gmail\.com/);
+  assert.match(drive.scopes[0], /drive\.appdata/); assert.doesNotMatch(drive.scopes[0], /gmail/, 'signing in does not ask to read mail');
+  await a.fill('[name=pin]', '2468'); await a.click('.sheet button[type=submit]'); await a.waitForSelector('.sheet [data-act=faceOn]'); await a.click('.sheet [data-act=close]');
+  await a.click('.empty [data-sheet=sub]'); await a.fill('[name=name]', 'Hulu'); await a.fill('[name=price]', '9.99'); await a.click('.sheet button[type=submit]'); await a.waitForSelector('.detail');
+  await a.waitForFunction(() => { const s = JSON.parse(localStorage.getItem('subs.v1')); return s.syncedAt >= s.updatedAt && s.driveId === 'f1'; }, null, { timeout: 10000 });
+  assert.equal(drive.body.subs.length, 1); assert.equal(drive.body.subs[0].id, 'hulu'); assert.equal(drive.body.lock, undefined, 'the passcode never leaves the device'); assert.equal(drive.body.profile.email, 'bharath.test@gmail.com');
+  await a.context().close();
+});
+await ok('a second device signs in and gets the same data, then both sides join', async () => {
+  const b = await device(false); await b.click('[data-act=google]'); await b.waitForSelector('.rows .row', { timeout: 15000 });
+  assert.match(await b.locator('.rows').innerText(), /Hulu[\s\S]*\$9\.99/); assert.match(await toastOf(b), /1 subscription in sync/);
+  await b.click('.sheet [data-act=close]'); await b.click('.top a[aria-label=Settings]'); await b.waitForSelector('.limit'); assert.match(await b.locator('.main').innerText(), /Signed in as bharath\.test@gmail\.com[\s\S]*Saved to your Google Drive/);
+  // the other device adds something meanwhile; this one adds too, after its hour of access is over
+  drive.body.subs.push({ ...drive.body.subs[0], id: 'spotify', serviceId: 'spotify', name: 'Spotify', price: 11.99 }); drive.body.updatedAt = Date.now();
+  await b.reload(); await b.waitForSelector('.limit'); await b.click('.nav .plus'); await b.click('.sheet [data-sheet=sub]'); await b.fill('[name=name]', 'Notion'); await b.fill('[name=price]', '10'); await b.click('.sheet button[type=submit]'); await b.waitForSelector('.detail');
+  await b.click('.back'); await b.waitForSelector('.rows'); assert.match(await b.locator('.main').innerText(), /not in your Google Drive yet/);
+  await b.click('.notice [data-act=google]'); await b.waitForFunction(() => /in sync/.test((document.getElementById('toast') || {}).textContent || ''), null, { timeout: 15000 });
+  await b.waitForSelector('.rows .row'); const rows = await b.locator('.rows').innerText(); for (const n of ['Hulu', 'Spotify', 'Notion']) assert.match(rows, new RegExp(n));
+  assert.deepEqual(drive.body.subs.map(x => x.id).sort(), ['hulu', 'notion', 'spotify']); assert.doesNotMatch(await b.locator('.main').innerText(), /not in your Google Drive yet/);
+  await b.context().close();
+});
 assert.deepEqual(errors, [], 'no script errors');
 await browser.close();
 console.log(`\n${n} checks passed`);

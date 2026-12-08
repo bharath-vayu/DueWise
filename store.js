@@ -6,7 +6,7 @@ const KEY = 'subs.v1';
 const blank = () => ({
   v: 1, profile: null, lock: { on: false, credId: '', pinHash: '', pinSalt: '' },
   settings: { theme: 'dark', limit: 300, alert70: true, alertOver: true, rate: 90, rateDate: '', rateAuto: true, clientId: '' },
-  subs: [], offers: [], ledger: [], ignored: [], emails: [], cards: [], lastData: ''
+  subs: [], offers: [], ledger: [], ignored: [], emails: [], cards: [], lastData: '', updatedAt: 0, syncedAt: 0, driveId: ''
 });
 
 export let state = blank();
@@ -17,7 +17,8 @@ export function load() {
   D.refresh(state.subs, today(), state.lastData || '1970-01-01');
   return state;
 }
-export function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); return true; } catch (e) { return false; } }
+let onSave = null; export const setOnSave = f => { onSave = f; };
+export function save(touch = true) { if (touch) state.updatedAt = Date.now(); let ok = true; try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { ok = false; } if (touch && onSave) onSave(); return ok; }
 export function wipe() { try { localStorage.removeItem(KEY); } catch (e) {} state = blank(); }
 
 // ---------- money ----------
@@ -122,3 +123,30 @@ export function importBackup(text) {
   const b = blank(), lock = state.lock;
   state = { ...b, ...j.data, lock, settings: { ...b.settings, ...j.data.settings } }; save(); return '';
 }
+
+// ---------- Google Drive copy ----------
+// What goes to the person's Drive: everything except this device's lock and any sample data.
+export function syncData() {
+  const c = JSON.parse(JSON.stringify(state)); delete c.lock; delete c.driveId; delete c.syncedAt;
+  c.subs = c.subs.filter(s => !s.sample); c.offers = c.offers.filter(o => !o.sample); c.cards = c.cards.filter(x => !x.sample);
+  return c;
+}
+// Fold the Drive copy into this device. Returns true when this device then holds something Drive does not, so it should be uploaded.
+export function applyRemote(remote) {
+  const mine = state.subs.filter(s => !s.sample), changed = state.updatedAt > state.syncedAt && (mine.length || state.ignored.length);
+  if (!remote) return true;
+  const keep = { lock: state.lock, profile: state.profile, driveId: state.driveId, sample: { subs: state.subs.filter(s => s.sample), offers: state.offers.filter(o => o.sample), cards: state.cards.filter(c => c.sample) } };
+  const b = blank(), r = { ...b, ...remote, settings: { ...b.settings, ...remote.settings } };
+  if (changed) {   // both sides have something: join them, this device wins where they disagree
+    const by = (list, key) => new Map(list.map(x => [x[key], x]));
+    const join = (a, c, key) => [...new Map([...by(a, key), ...by(c, key)]).values()];
+    r.ignored = [...new Set([...r.ignored, ...state.ignored])];
+    r.subs = join(r.subs, mine, 'id').filter(s => !r.ignored.includes(s.id));
+    r.cards = join(r.cards, state.cards.filter(c => !c.sample), 'label'); r.emails = join(r.emails, state.emails, 'email'); r.offers = join(r.offers, state.offers.filter(o => !o.sample), 'id');
+    r.ledger = state.ledger; r.settings = { ...r.settings, ...state.settings }; r.lastData = state.lastData > r.lastData ? state.lastData : r.lastData;
+  }
+  state = { ...r, lock: keep.lock, profile: keep.profile, driveId: keep.driveId, subs: [...r.subs, ...keep.sample.subs], offers: [...r.offers, ...keep.sample.offers], cards: [...r.cards, ...keep.sample.cards] };
+  D.refresh(state.subs, today(), state.lastData || '1970-01-01');
+  return !!changed;
+}
+export function markSynced(id) { state.driveId = id; state.updatedAt = state.syncedAt = Date.now(); save(false); }
