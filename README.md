@@ -2,7 +2,7 @@
 
 A personal subscription tracker. It finds recurring charges in your Gmail receipts and card statements, shows what you pay each month in US dollars and Indian rupees, warns about bills due today or in the next two days, and flags offers the services email you.
 
-Live: https://bharath-vayu.github.io/duewise/
+Live: https://bharath-vayu.github.io/DueWise/
 
 ## How it works
 
