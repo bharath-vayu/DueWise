@@ -173,6 +173,21 @@ const OFFER = {
   shop: /\border|shipp|deliver|\bcart\b|deals? of the day|shop now|\bitems?\b|\bproducts?\b|gift card|\bsale\b/i
 };
 export const offerLike = text => OFFER.deal.test(text) && OFFER.plan.test(text) && !OFFER.shop.test(text);
+// A bank or card alert for one charge, such as "You made a $16.04 transaction with AMAZON PRIME" or
+// "Rs.299 spent on your card ending 1234 at HOTSTAR". Returns { amount, currency, merchant, last4 } or null.
+const ALERT = { is: /\b(transaction|purchase|spent|debited|charged|authori[sz]ation|has been used|you paid|paid)\b/i, not: /declin|refund|reversal|credited|payment (?:received|posted|scheduled)|thank you for your payment|autopay (?:is )?scheduled|statement is (?:ready|available)|\bOTP\b|one[- ]time (?:pass|code)/i,
+  at: /(?:\b(?:at|with|to|towards)\b|where:|merchant(?: name)?:)\s+(?:VPA \S+\s+)?([A-Za-z0-9][A-Za-z0-9 &*'.\-\/+@]{1,40}?)(?=\s+(?:on|using|via|for|was|has|is|from|ending|when|card|ref|dated|at|in the)\b|[,;:\n]|\.(?:\s|$)|\s{2,}|$)/gi };
+export function parseAlert(text) {
+  text = String(text || ''); if (!ALERT.is.test(text) || ALERT.not.test(text)) return null;
+  const money = findMoney(text); if (!money) return null;
+  for (const m of text.matchAll(ALERT.at)) {
+    const merchant = m[1].trim(); if (/^(your|the|a|an|my|you|card|account|acct|us|our|this|any)\b/i.test(merchant)) continue;
+    if (!findByText(merchant) && merchantKey(merchant).length < 3) continue;
+    const c = text.match(/ending(?: in)?:?\s*(\d{4})\b|(?:x{2,}|\*{2,})\s?(\d{4})\b/i);
+    return { ...money, merchant, last4: c ? (c[1] || c[2]) : '' };
+  }
+  return null;
+}
 export function senderOf(from) { const m = String(from || '').match(/<?([^<>\s@]+)@([^<>\s]+)>?\s*$/); const name = String(from || '').replace(/<.*$/, '').replace(/"/g, '').trim(); return { domain: m ? m[2].toLowerCase() : '', name }; }
 const rootDomain = d => d.split('.').slice(-2).join('.');
 
@@ -181,7 +196,12 @@ export function readEmails(messages) {
   const items = [], events = [], offers = [];
   for (const m of messages) {
     const { domain, name } = senderOf(m.from), text = (m.subject || '') + ' . ' + (m.snippet || '');
-    const svc = findForEmail(domain, text) || findByName(m.subject) || findByText(m.subject);
+    const known = findForEmail(domain, text);
+    // Not from a subscription service: it may be the bank telling us about a charge. That is the real card amount, so it counts as card data.
+    const alert = known ? null : parseAlert(text);
+    if (alert) { const sv = findByText(alert.merchant), mk = merchantKey(alert.merchant), card = alert.last4 ? 'Card ending ' + alert.last4 : (name || rootDomain(domain));
+      items.push({ key: sv ? sv.id : 'm:' + mk, svc: sv, name: sv ? sv.name : pretty(mk), date: m.date, amount: alert.amount, currency: alert.currency, src: 'card', srcLabel: card, card }); continue; }
+    const svc = known || findByName(m.subject) || findByText(m.subject);
     const key = svc ? svc.id : (domain ? 'e:' + rootDomain(domain) : ''); if (!key) continue;
     const label = svc ? svc.name : (name || rootDomain(domain));
     if (RX.cancel.test(text)) { events.push({ type: 'cancel', key, date: m.date }); continue; }

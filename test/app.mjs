@@ -38,6 +38,8 @@ const MAIL = {
   z2: { from: 'ZEE5 <billing@zee5.com>', subject: 'Payment receipt', snippet: 'Your payment is complete. View details below.', body: '<html><p>Plan: Premium</p><p>Total paid: &#8377;149.00</p></html>', at: day(10) },
   o1: { from: 'Spotify <no-reply@spotify.com>', subject: 'Save 50% off Premium Duo', snippet: 'A limited-time offer for you <script>alert(1)</script>', at: day(2) },
   c1: { from: 'YouTube <no-reply@youtube.com>', subject: 'Your YouTube Premium membership has been cancelled', snippet: 'We are sorry to see you go', at: day(0) },
+  b1: { from: 'Chase <no.reply.alerts@chase.com>', subject: 'Your $24.99 transaction with PLANET FITNESS', snippet: 'You made a $24.99 transaction with PLANET FITNESS on card ending in 5544', at: day(33) },
+  b2: { from: 'Chase <no.reply.alerts@chase.com>', subject: 'Your $24.99 transaction with PLANET FITNESS', snippet: 'You made a $24.99 transaction with PLANET FITNESS on card ending in 5544', at: day(3) },
   x1: { from: 'Mom <mom@example.org>', subject: 'lunch', snippet: 'I paid $30 for lunch', at: day(3) }
 };
 let gmailCalls = 0;
@@ -109,11 +111,12 @@ await ok('Gmail scan: sign-in round trip, receipts, body totals, offers, cancell
   await page.fill('[name=clientId]', 'nope'); await page.click('.sheet button[type=submit]'); assert.match(await text('.sheet .err'), /does not look like/);
   await page.fill('[name=clientId]', '1234567890-abc.apps.googleusercontent.com'); await page.click('.sheet button[type=submit]');
   await page.waitForFunction(() => /new subscriptions? found/.test((document.getElementById('toast') || {}).textContent || ''), null, { timeout: 15000 });
-  assert.match(await text('#toast'), /bharath\.test@gmail\.com: read 8 emails, 2 new subscriptions found/); assert.equal(page.url(), URL0 + '#/accounts');
+  assert.match(await text('#toast'), /bharath\.test@gmail\.com: read 10 emails from the last year, 3 new subscriptions found/); assert.equal(page.url(), URL0 + '#/accounts');
   assert.match(await text('.inbox'), /bharath\.test@gmail\.com[\s\S]*2 subscriptions found/);
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('subs.v1'))), by = id => saved.subs.find(s => s.id === id);
   assert.equal(by('hulu').price, 9.99); assert.equal(by('hulu').cycle, 'monthly'); assert.equal(by('zee5').currency, 'INR'); assert.equal(by('zee5').price, 149, 'amount read from the email body');
-  assert.equal(by('youtube').status, 'cancel_pending'); assert.ok(!saved.subs.some(s => s.id.includes('example')));
+  assert.equal(by('youtube').status, 'cancel_pending'); assert.equal(by('planetfitness').price, 24.99); assert.equal(by('planetfitness').card, 'Card ending 5544', 'a bank alert is card data and names the card');
+  assert.equal(saved.emails[0].rules, 3); assert.ok(!saved.subs.some(s => s.id.includes('example')));
   assert.ok(!JSON.stringify(saved).includes('fake-token'), 'the Google token is never stored');
   await page.click('.nav a[href="#/offers"]'); await page.waitForSelector('.main .box.offer'); const o = await text('.main'); assert.match(o, /Save 50% off Premium Duo/); assert.match(o, /<script>alert\(1\)<\/script>/, 'email text is shown as text, not run');
   assert.equal(await page.locator('.main script').count(), 0); await shot('10-offers');

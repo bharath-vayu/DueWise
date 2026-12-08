@@ -1,7 +1,7 @@
 // Read-only Gmail scan, run entirely in the browser.
 // Sign-in is a redirect to Google and back. The access token is held in memory for the scan and never stored.
 import { CATALOG } from './catalog.js';
-import { iso, findTotal } from './detect.js';
+import { iso, addDays, findTotal, parseAlert } from './detect.js';
 
 const SCOPES = { gmail: 'https://www.googleapis.com/auth/gmail.readonly', signin: 'openid email profile https://www.googleapis.com/auth/drive.appdata' }, API = 'https://gmail.googleapis.com/gmail/v1/users/me/';
 export const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/, '');
@@ -50,27 +50,34 @@ function bodyText(payload) {
   return decode(t).replace(/\s+/g, ' ').slice(0, 8000);
 }
 
-const WORDS = ['receipt', 'invoice', 'subscription', 'renewal', 'renews', 'renewed', 'payment', 'membership', 'trial', 'billing', 'billed', 'charged', 'cancelled', 'canceled', 'price'];
+// Subject words for receipts and account notices, and for the charge alerts banks and cards send.
+const WORDS = ['receipt', 'invoice', 'subscription', 'renewal', 'renews', 'renewed', 'payment', 'membership', 'trial', 'billing', 'billed', 'charged', 'cancelled', 'canceled', 'price', 'order', 'plan', 'premium'];
+const ALERTS = ['transaction', 'purchase', 'spent', 'debited', 'alert', 'charge', '"credit card"', '"debit card"'];
+export const RULES = 3;   // raise when the reading rules change, so inboxes scanned under older rules are read in full once more
 
-// Scan one inbox. onProgress(done, total). Returns { email, messages } in the shape detect.readEmails expects.
-export async function scan(token, onProgress = () => {}) {
-  const email = (await api(token, 'profile')).emailAddress;
-  const senders = CATALOG.filter(s => !s.loose).map(s => s.domain).slice(0, 45).join(' OR ');
-  const queries = ['newer_than:400d -in:chats {' + WORDS.map(w => 'subject:' + w).join(' ') + '}', 'newer_than:45d from:(' + senders + ')'];
+// Scan one inbox. onProgress(done, total). sinceFor(email) returns the day to start from for an inbox already read, or '' for the full year.
+// Returns { email, messages, full } with messages in the shape detect.readEmails expects.
+export async function scan(token, onProgress = () => {}, sinceFor = () => '') {
+  const email = (await api(token, 'profile')).emailAddress, since = sinceFor(email);
+  const range = since ? 'after:' + addDays(since, -7).replace(/-/g, '/') : 'newer_than:400d';
+  const subj = list => '{' + list.map(w => 'subject:' + w).join(' ') + '}', senders = CATALOG.filter(s => !s.loose && !s.strict).map(s => s.domain).join(' OR ');
+  const queries = [range + ' -in:chats ' + subj(WORDS), range + ' -in:chats ' + subj(ALERTS), range + ' -category:promotions -category:social from:(' + senders + ')', 'newer_than:45d from:(' + CATALOG.filter(s => !s.loose).map(s => s.domain).join(' OR ') + ')'];
   const ids = new Set();
   for (const q of queries) {
     let page = '';
-    for (let n = 0; n < 3; n++) { const r = await api(token, 'messages?maxResults=500&q=' + encodeURIComponent(q) + (page ? '&pageToken=' + page : '')); (r.messages || []).forEach(m => ids.add(m.id)); page = r.nextPageToken; if (!page) break; }
+    for (let n = 0; n < 12 && ids.size < 9000; n++) { const r = await api(token, 'messages?maxResults=500&q=' + encodeURIComponent(q) + (page ? '&pageToken=' + page : '')); (r.messages || []).forEach(m => ids.add(m.id)); onProgress(0, ids.size); page = r.nextPageToken; if (!page) break; }
   }
-  const list = [...ids].slice(0, 1500); let done = 0, full = 0;
+  const list = [...ids].slice(0, 9000); let done = 0, full = 0;
   const messages = (await pool(list, 6, async id => {
     let msg = await api(token, 'messages/' + id + '?format=metadata&metadataHeaders=From&metadataHeaders=Subject');
     const out = { from: header(msg, 'from'), subject: header(msg, 'subject'), snippet: decode(msg.snippet), date: iso(new Date(+msg.internalDate)), account: email };
     // A receipt whose preview shows no amount: open the message itself to find the total.
     // Also when the preview shows a price but no total: the total with tax is further down.
-    if (/receipt|invoice|payment|renew|billed|charged|order/i.test(out.subject) && !findTotal(out.subject + ' ' + out.snippet) && full < 400) { full++; msg = await api(token, 'messages/' + id + '?format=full'); out.body = bodyText(msg.payload); }
+    // A bank alert already carries the charged amount, so it is not opened.
+    const text = out.subject + ' . ' + out.snippet;
+    if (/receipt|invoice|payment|renew|billed|charged|order/i.test(out.subject) && !findTotal(text) && !parseAlert(text) && full < 1200) { full++; msg = await api(token, 'messages/' + id + '?format=full'); out.body = bodyText(msg.payload); }
     onProgress(++done, list.length);
     return out;
   })).filter(Boolean);
-  return { email, messages };
+  return { email, messages, full: !since };
 }

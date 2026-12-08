@@ -163,4 +163,30 @@ ok('offers are subscription discounts only', () => {
   const r = D.readEmails([{ from: 'Amazon <store-news@amazon.com>', subject: 'Save 30% off your next plan upgrade', snippet: '', date: today, account: 'a' }, { from: 'Spotify <no-reply@spotify.com>', subject: 'Your Spotify receipt', snippet: 'Premium plan, 3 months at $9.99 charged', date: today, account: 'a' }]);
   assert.equal(r.offers.length, 0, 'a store newsletter and a receipt are not offers');
 });
+
+ok('bank and card charge alerts', () => {
+  const cases = [
+    ['You made a $16.04 transaction with AMAZON PRIME*2K4LL9', 16.04, 'USD', 'prime', ''],
+    ['A $17.99 transaction was made at NETFLIX.COM on card ending in 4821', 17.99, 'USD', 'netflix', '4821'],
+    ['As requested, we are notifying you that on DEC 5, at NETFLIX.COM, a pending authorization or purchase in the amount of $17.99 was placed or charged on your account', 17.99, 'USD', 'netflix', ''],
+    ['Credit card transaction exceeds alert limit you set. Amount: $11.99 Card ending in: 1234 Where: SPOTIFY USA When: December 5', 11.99, 'USD', 'spotify', '1234'],
+    ['You made a credit card purchase of $29.00 at CITY GYM MEMBERSHIP 0042.', 29, 'USD', 'm:CITY GYM MEMBERSHIP', ''],
+    ['Rs.299.00 has been debited from account **7730 to VPA hotstar@icici NOVI DIGITAL on 20-11-26', 299, 'INR', 'hotstar', '7730'],
+    ['Your ICICI Bank Credit Card XX1234 has been used for a transaction of INR 299.00 on Nov 20, 2026 at NOVI DIGITAL.', 299, 'INR', 'hotstar', '1234'],
+    ['Rs.149 spent on your SBI Credit Card ending 5566 at ZEE5 on 20/11/26', 149, 'INR', 'zee5', '5566'],
+    ['Paid ₹299 to JioHotstar', 299, 'INR', 'hotstar', '']
+  ];
+  for (const [text, amount, currency, key, last4] of cases) {
+    const a = D.parseAlert(text); assert.ok(a, 'not read: ' + text); assert.equal(a.amount, amount, text); assert.equal(a.currency, currency, text); assert.equal(a.last4, last4, text);
+    const it = D.readEmails([{ from: 'Bank Alerts <alerts@examplebank.com>', subject: 'Transaction alert', snippet: text, date: today, account: 'me@gmail.com' }]).items[0];
+    assert.equal(it.key, key, text); assert.equal(it.src, 'card'); assert.equal(it.card, last4 ? 'Card ending ' + last4 : 'Bank Alerts');
+  }
+  for (const text of ['Your payment of $612.40 has been received. Thank you for your payment.', 'Your $50.00 transaction at SHELL OIL was declined', 'A refund of $17.99 from NETFLIX.COM was credited', 'Your statement is ready. Minimum payment due $35.00', 'The $9.99 was charged to your account ending 4821'])
+    assert.equal(D.parseAlert(text), null, 'should be ignored: ' + text);
+  // a year of monthly alerts makes the subscription, on the right card, and the bank amount beats the emailed receipt without tax
+  const day = k => D.addDays(today, -k), alert = k => ({ from: 'Chase <no.reply.alerts@chase.com>', subject: 'Your $118.00 transaction with ANTHROPIC', snippet: 'You made a $118.00 transaction with ANTHROPIC on card ending in 4821', date: day(k), account: 'me@gmail.com' });
+  const receipt = k => ({ from: 'Anthropic, PBC <receipts@mail.anthropic.com>', subject: 'Your receipt from Anthropic, PBC', snippet: 'Max plan $100.00', date: day(k + 1), account: 'me@gmail.com' });
+  const subs = D.buildSubs(D.readEmails([alert(64), alert(34), alert(4), receipt(64), receipt(34), receipt(4)]).items, today);
+  assert.equal(subs.length, 1); assert.equal(subs[0].id, 'claude'); assert.equal(subs[0].price, 118); assert.equal(subs[0].payments.length, 3); assert.equal(subs[0].card, 'Card ending 4821');
+});
 console.log(`\n${n} test groups passed`);

@@ -233,7 +233,7 @@ ${g.card ? `<div class="bar" style="justify-content:flex-start;padding-top:6px">
 ${groups.map(cardHtml).join('') || `<div class="empty"><span class="muted">No cards yet. Import a statement and the subscriptions on that card are listed here with the card's monthly total.</span><button class="btn small" data-act="sheet" data-sheet="import">Import a statement</button></div>`}
 <span class="label">Email inboxes · read-only</span>
 <div>${s.emails.map(e => { const n = s.subs.filter(x => (x.sources || []).includes(e.email)).length; return `<div class="inbox"><span class="n"><b>${esc(e.email)}</b><span>${n ? plural(n, 'subscription') + ' found' : 'none found'}${e.lastScan ? ' · scanned ' + dShort(e.lastScan) : ''}</span></span><button class="btn ghost small" data-act="scan" data-id="${esc(e.email)}">Scan</button><button class="link" data-act="removeEmail" data-id="${esc(e.email)}" aria-label="Remove ${esc(e.email)}">Remove</button></div>`; }).join('')}
-<div class="inbox" style="border:0"><span class="n"><span>Yahoo and Outlook can't be read by this version. Their charges still show up through the card statement.</span></span></div></div>
+<div class="inbox" style="border:0"><span class="n"><span>Tip: in your bank or card app, turn on an email alert for every charge. Each scan then reads the real amount charged to the card, tax included, with no statement to upload.<br><br>Yahoo and Outlook can't be read by this version.</span></span></div></div>
 <button class="btn ghost" data-act="scan">Add a Gmail account</button></div></div>`;
 }
 
@@ -412,11 +412,13 @@ S.setOnSave(() => { if (!driveToken || Date.now() - driveToken.at > 50 * 60000 |
 async function runScan(token) {
   busy('Connecting to Gmail…');
   try {
-    const { email, messages } = await G.scan(token, (d, n) => busy('Reading receipts… ' + d + ' of ' + n));
+    // An inbox read before under the current rules is only read from its last scan on; otherwise the full year.
+    const sinceFor = em => { const a = st().emails.find(e => e.email === em); return a && a.rules === G.RULES && a.lastScan ? a.lastScan : ''; };
+    const { email, messages, full } = await G.scan(token, (d, n) => busy(d ? 'Reading emails… ' + d + ' of ' + n : 'Finding receipts and card alerts… ' + n), sinceFor);
     const res = S.ingest(D.readEmails(messages));
     let acct = st().emails.find(e => e.email === email); if (!acct) st().emails.push(acct = { email });
-    acct.lastScan = t0(); S.save();
-    toast(email + ': read ' + plural(messages.length, 'email') + ', ' + plural(res.added, 'new subscription') + ' found');
+    acct.lastScan = t0(); acct.rules = G.RULES; S.save();
+    toast(email + ': read ' + plural(messages.length, 'email') + (full ? ' from the last year' : ' since the last scan') + ', ' + plural(res.added, 'new subscription') + ' found');
   } catch (e) { toast(e && e.message ? e.message : 'The Gmail scan failed.'); }
   busy(''); render();
 }
