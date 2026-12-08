@@ -4,16 +4,31 @@ import * as D from './detect.js';
 
 const KEY = 'subs.v1';
 const blank = () => ({
-  v: 1, profile: null, lock: { on: false, credId: '', pinHash: '', pinSalt: '' },
-  settings: { theme: 'dark', limit: 300, alert70: true, alertOver: true, rate: 90, rateDate: '', rateAuto: true, clientId: '' },
+  v: 2, profile: null, lock: { on: false, credId: '', pinHash: '', pinSalt: '' },
+  settings: { theme: 'dark', limit: 300, alert70: true, alertOver: true, lockAfter: 0, rate: 90, rateDate: '', rateAuto: true, clientId: '' },
   subs: [], offers: [], ledger: [], ignored: [], emails: [], cards: [], lastData: '', updatedAt: 0, syncedAt: 0, driveId: ''
 });
+
+// Version 2 changed two rules: mail from a store that also sells a membership (Amazon, Apple, Uber and so on) only counts as the
+// membership when it says so, and offers are limited to subscription discounts. Drop what the old rules collected; the next scan rebuilds it.
+function migrate(d) {
+  if ((d.v || 1) >= 2) return d;
+  d.offers = (d.offers || []).filter(o => o.sample);
+  d.subs = (d.subs || []).filter(s => {
+    const sv = service(s.serviceId); if (!sv || !sv.strict || s.sample) return true;
+    s.payments = (s.payments || []).filter(p => p.src !== 'email');
+    if (s.payments.length) { if (!s.locked) s.price = s.payments[s.payments.length - 1].a; return true; }
+    return !!s.locked || !(s.sources || []).length;
+  });
+  d.ledger = (d.ledger || []).filter(l => { const sv = service(l.serviceId); return !(sv && sv.strict && l.src === 'email'); });
+  d.v = 2; return d;
+}
 
 export let state = blank();
 export const today = () => D.iso(new Date());
 
 export function load() {
-  try { const raw = localStorage.getItem(KEY); if (raw) { const s = JSON.parse(raw), b = blank(); state = { ...b, ...s, lock: { ...b.lock, ...s.lock }, settings: { ...b.settings, ...s.settings } }; } } catch (e) { state = blank(); }
+  try { const raw = localStorage.getItem(KEY); if (raw) { const s = JSON.parse(raw), b = blank(); state = migrate({ ...b, ...s, v: s.v || 1, lock: { ...b.lock, ...s.lock }, settings: { ...b.settings, ...s.settings } }); } } catch (e) { state = blank(); }
   D.refresh(state.subs, today(), state.lastData || '1970-01-01');
   return state;
 }
@@ -135,6 +150,7 @@ export function syncData() {
 export function applyRemote(remote) {
   const mine = state.subs.filter(s => !s.sample), changed = state.updatedAt > state.syncedAt && (mine.length || state.ignored.length);
   if (!remote) return true;
+  remote = migrate({ ...remote, v: remote.v || 1 });
   const keep = { lock: state.lock, profile: state.profile, driveId: state.driveId, sample: { subs: state.subs.filter(s => s.sample), offers: state.offers.filter(o => o.sample), cards: state.cards.filter(c => c.sample) } };
   const b = blank(), r = { ...b, ...remote, settings: { ...b.settings, ...remote.settings } };
   if (changed) {   // both sides have something: join them, this device wins where they disagree

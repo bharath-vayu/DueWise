@@ -14,7 +14,7 @@ document.body.append(toastEl, busyEl);
 
 const wideQ = matchMedia('(min-width: 960px)');
 const ui = { locked: false, pinMode: false, err: '', sheet: null, sel: '', openCard: null, month: 0, bio: false, creating: false };
-let pendingAuth = null, driveToken = null, syncTimer = 0, toastTimer = 0, lastTotal = null, hiddenAt = 0, fails = 0, blockedUntil = 0;
+let pendingAuth = null, driveToken = null, syncTimer = 0, toastTimer = 0, lastTotal = null, hiddenAt = 0;
 const logoOK = new Set(), logoBad = new Set();
 // Inside another page's frame (a preview), Google sign-in and file downloads are blocked by the browser.
 const framed = (() => { try { return window.top !== window; } catch (e) { return true; } })(), FRAMED = 'This only works when the app is opened at its own address, not inside a preview.';
@@ -242,6 +242,9 @@ function settings() {
   const s = st().settings, { T, limit, pct, ring } = limitLook(), on = v => `aria-checked="${v ? 'true' : 'false'}"`;
   return `<div class="screen"><div class="plain-top"><a class="back" href="#/">&larr; Home</a><h1 class="h1">Settings</h1><p class="sub">Monthly limit: the most you want to spend on subscriptions. The home circle changes color as you get close.</p></div>
 <div class="pad" style="gap:12px">
+<div class="kv"><div><span class="k2"><span>${esc(st().profile.name || 'Your account')}</span><small>${st().profile.google ? esc(st().profile.email) : 'Account on this device only'}</small></span><button class="btn ghost small" data-act="sheet" data-sheet="${st().profile.google ? 'signout' : 'erase'}">Log out</button></div>
+${st().profile.google ? `<div><span class="k2"><span>Saved to your Google Drive</span><small>${st().updatedAt > st().syncedAt ? 'Changes on this device are waiting to sync' : st().syncedAt ? 'Last sync ' + new Date(st().syncedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Not synced yet'}</small></span><button class="btn ghost small" data-act="google">Sync now</button></div>`
+    : GOOGLE_CLIENT_ID ? `<div><span class="k2"><span>Google account</span><small>Sign in to back up your data and use it on other devices</small></span><button class="btn ghost small" data-act="google">Sign in</button></div>` : ''}</div>
 <div class="limit"><div class="limit-row"><button class="round" data-act="limit" data-d="-10" aria-label="Lower the limit by 10 dollars">&minus;</button>
 <div class="limit-num"><label>$<input type="number" inputmode="numeric" min="0" max="99999" step="1" value="${limit}" data-change="limit" aria-label="Monthly limit in dollars" style="width:${Math.max(2, String(limit).length) + 0.4}ch"></label><span>a month</span></div>
 <button class="round" data-act="limit" data-d="10" aria-label="Raise the limit by 10 dollars">+</button></div>
@@ -252,13 +255,11 @@ function settings() {
 <div class="key"><i style="background:#FFB23F"></i><div><b class="soon">Amber · getting close</b><span>Shifts little by little from 70% to the limit</span></div></div>
 <div class="key"><i style="background:#FF5A5F"></i><div><b class="today">Red · over</b><span>Above ${usd(limit)} a month</span></div></div></div>
 <div class="kv">
-${st().profile.google ? `<div><span class="k2"><span>Signed in as ${esc(st().profile.email)}</span><small>Saved to your Google Drive${st().syncedAt ? ' · last sync ' + new Date(st().syncedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''}</small></span><button class="btn ghost small" data-act="google">Sync now</button></div>
-<div><span class="k2"><span>Sign out on this device</span><small>Your data stays in your Google Drive</small></span><button class="btn ghost small" data-act="sheet" data-sheet="signout">Sign out</button></div>`
-    : GOOGLE_CLIENT_ID ? `<div><span class="k2"><span>Google account</span><small>Sign in to back up your data and use it on other devices</small></span><button class="btn ghost small" data-act="google">Sign in</button></div>` : ''}
 <div><span>Appearance</span><button class="btn ghost small" data-act="theme">${s.theme === 'light' ? 'Light' : 'Dark'}</button></div>
 <div><span class="k2"><span>${ui.bio ? 'Face ID when opening' : 'Passcode when opening'}</span><small>${ui.bio ? 'Off means it opens straight to home' : 'Face ID works from the Home Screen icon. Off means it opens straight to home'}</small></span><button class="switch" role="switch" ${on(st().lock.on)} data-act="lockToggle" aria-label="Lock when opening"></button></div>
 ${ui.bio && st().lock.on && !st().lock.credId ? `<div><span class="k2"><span>Face ID is not set up on this device</span><small>Right now it asks for your passcode</small></span><button class="btn ghost small" data-act="faceOn">Set up</button></div>` : ''}
-<div><span>Passcode</span><button class="btn ghost small" data-act="sheet" data-sheet="pin">Change</button></div>
+${st().lock.on ? `<div><span class="k2"><span>Ask again after</span><small>How long the app can be closed before it locks</small></span><button class="btn ghost small" data-act="lockAfter">${GRACE[s.lockAfter] || GRACE[0]}</button></div>` : ''}
+<div><span>Passcode</span><button class="btn ghost small" data-act="sheet" data-sheet="pin">${st().lock.pinHash ? 'Change' : 'Set'}</button></div>
 <div><span>Alert me at 70%</span><button class="switch" role="switch" ${on(s.alert70)} data-act="flag" data-id="alert70" aria-label="Alert me at 70 percent"></button></div>
 <div><span>Alert me when I go over</span><button class="switch" role="switch" ${on(s.alertOver)} data-act="flag" data-id="alertOver" aria-label="Alert me when I go over"></button></div>
 </div>
@@ -297,8 +298,8 @@ ${ui.err ? `<span class="err" role="alert" style="text-align:center;margin-botto
 }
 function lockScreen() {
   const face = ui.bio && st().lock.credId && !ui.pinMode;
-  return `<div class="gate"><span class="brand">DUEWISE</span><div class="gate-mid"><span class="lock-ic">${svg('lock', 56, 1.8)}</span>
-<h1 class="h1" style="font-size:28px">Welcome back${st().profile.name ? ', ' + esc(st().profile.name) : ''}</h1><p class="sub" style="max-width:280px;font-size:15px">Your subscriptions stay locked until it's you.</p></div>
+  return `<div class="gate"${face ? ' data-act="face"' : ''}><span class="brand">DUEWISE</span><div class="gate-mid"><span class="lock-ic">${svg('lock', 56, 1.8)}</span>
+<h1 class="h1" style="font-size:28px">Welcome back${st().profile.name ? ', ' + esc(st().profile.name) : ''}</h1><p class="sub" style="max-width:280px;font-size:15px">${face ? 'Tap anywhere to unlock with Face ID.' : "Your subscriptions stay locked until it's you."}</p></div>
 ${face ? `<div class="stack">${ui.err ? `<span class="err" role="alert" style="text-align:center">${esc(ui.err)}</span>` : ''}<button class="btn" data-act="face">Unlock with Face ID</button><button class="btn ghost" data-act="pinMode">Use passcode instead</button></div>`
     : `<form class="stack" data-form="unlock"><label class="field">Passcode<input name="pin" type="password" inputmode="numeric" autocomplete="current-password" required autofocus></label>${ui.err ? `<span class="err" role="alert">${esc(ui.err)}</span>` : ''}
 <button class="btn" type="submit">Unlock</button>${ui.bio && st().lock.credId ? `<button class="btn ghost" type="button" data-act="face">Use Face ID</button>` : ''}<button class="link" type="button" data-act="sheet" data-sheet="erase">Forgot the passcode?</button></form>`}</div>`;
@@ -340,10 +341,10 @@ ${err}<button class="btn" type="submit">Save and connect Gmail</button></form>`;
 <button class="btn ghost" data-act="cancelled" data-id="${esc(s.id)}">I cancelled it</button><button class="btn ghost" data-act="close">Not now</button>`; }
   else if (sh.type === 'remove') { const s = st().subs.find(x => x.id === sh.id); if (!s) return '';
     body = `<h2>Remove ${esc(s.name)}?</h2><p class="muted">It is taken off your list and will not be added back by later scans.</p><button class="btn danger ghost" data-act="remove" data-id="${esc(s.id)}">Remove it</button><button class="btn ghost" data-act="close">Keep it on the list</button>`; }
-  else if (sh.type === 'erase') body = `<h2>Erase everything?</h2><p class="muted">This deletes your subscriptions, accounts and passcode from this device. It cannot be undone. Save a backup first if you want to keep anything.</p><button class="btn danger ghost" data-act="erase">Erase everything</button><button class="btn ghost" data-act="close">Cancel</button>`;
+  else if (sh.type === 'erase') body = `<h2>${st().profile && st().profile.google ? 'Erase everything?' : 'Log out and erase?'}</h2><p class="muted">This deletes your subscriptions, accounts and passcode from this device. ${st().profile && !st().profile.google ? 'This account exists only on this device, so logging out erases it. ' : ''}It cannot be undone. Save a backup first if you want to keep anything.</p><button class="btn danger ghost" data-act="erase">Erase everything</button><button class="btn ghost" data-act="close">Cancel</button>`;
   else if (sh.type === 'face') body = `<h2>Turn on Face ID?</h2><p class="muted">Each time you open the app it asks for Face ID, Touch ID or Windows Hello, whichever this device has. Your passcode stays as the backup. You can switch this off in Settings.</p>${err}<button class="btn" data-act="faceOn">Turn on Face ID</button><button class="btn ghost" data-act="close">Not now</button>`;
   else if (sh.type === 'setlock') body = `<form data-form="setlock"><h2>Lock Duewise on this device</h2><p class="muted">Choose a passcode. ${ui.bio ? 'Face ID is offered next, and the passcode is its backup.' : 'It is asked each time the app opens. Face ID works from the Home Screen icon.'}</p><label class="field">Passcode (4 to 8 digits)<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" required autocomplete="new-password"></label>${err}<button class="btn" type="submit">Save</button><button class="btn ghost" type="button" data-act="close">Not now</button></form>`;
-  else if (sh.type === 'signout') body = `<h2>Sign out?</h2><p class="muted">This removes Duewise data and the passcode from this device. Your data stays in your Google Drive and comes back when you sign in again. Changes you have not synced are lost.</p><button class="btn danger ghost" data-act="erase">Sign out</button><button class="btn ghost" data-act="close">Cancel</button>`;
+  else if (sh.type === 'signout') body = `<h2>Log out?</h2><p class="muted">This removes Duewise data and the passcode from this device. Your data stays in your Google Drive and comes back when you sign in again.${st().updatedAt > st().syncedAt ? ' <b class="soon">You have changes that are not synced yet. Tap Sync now first or they are lost.</b>' : ''}</p><button class="btn danger ghost" data-act="erase">Log out</button><button class="btn ghost" data-act="close">Cancel</button>`;
   else if (sh.type === 'pin') body = `<form data-form="pin"><h2>Change passcode</h2><label class="field">Current passcode<input name="old" type="password" inputmode="numeric" required autocomplete="current-password"></label><label class="field">New passcode (4 to 8 digits)<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" required autocomplete="new-password"></label>${err}<button class="btn" type="submit">Save</button></form>`;
   return `<div class="scrim" data-scrim><div class="sheet" role="dialog" aria-modal="true">${body}</div></div>`;
 }
@@ -375,10 +376,13 @@ function render() {
 function countTo(el, from, to) { const t1 = performance.now(), step = now => { if (!el.isConnected) return; const k = Math.min(1, (now - t1) / 500), v = from + (to - from) * (1 - Math.pow(1 - k, 3)); el.textContent = el.dataset.pre + usd(v); if (k < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); }
 
 // ---------- lock ----------
+const GRACE = { 0: 'Every time', 15: '15 minutes', 60: '1 hour', 480: '8 hours' };
+const seen = () => { try { localStorage.setItem('subs.seen', String(Date.now())); } catch (e) {} };
+const away = () => { try { return Date.now() - (+localStorage.getItem('subs.seen') || 0); } catch (e) { return Infinity; } };
 // The only time a load skips the lock: coming straight back from Google sign-in that was started while unlocked.
 const returning = () => { try { const at = +sessionStorage.getItem('subs.unlock') || 0; sessionStorage.removeItem('subs.unlock'); return Date.now() - at < 600000; } catch (e) { return false; } };
 const stamp = () => { try { sessionStorage.setItem('subs.unlock', String(Date.now())); } catch (e) {} };
-function unlocked() { ui.locked = false; ui.pinMode = false; ui.err = ''; fails = 0; render(); afterUnlock(); }
+function unlocked() { ui.locked = false; ui.pinMode = false; ui.err = ''; if (st().lock.fails) { st().lock.fails = 0; st().lock.until = 0; S.save(false); } seen(); render(); afterUnlock(); }
 async function tryFace(quiet) { const ok = await L.verify(st().lock.credId); if (ok) unlocked(); else if (!quiet) { ui.err = 'Face ID did not go through. Try again or use your passcode.'; render(); } }
 function afterUnlock() {
   if (pendingAuth) { const a = pendingAuth; pendingAuth = null; if (a.purpose === 'gmail') runScan(a.token); else runSignIn(a.token); }
@@ -398,7 +402,7 @@ async function runSignIn(token) {
     S.markSynced(upload || !remote.id ? await Y.push(token, S.syncData(), remote.id) : remote.id);
     driveToken = { token, at: Date.now() };
     const n = st().subs.filter(x => !x.sample).length; toast('Signed in as ' + who.email + (n ? '. ' + plural(n, 'subscription') + ' in sync.' : '.'));
-    if (!st().lock.pinHash) ui.sheet = { type: 'setlock' };
+    if (!(p && p.google) && !st().lock.pinHash) ui.sheet = { type: 'setlock' };   // offered once, at the first sign-in
   } catch (e) { toast(e && e.message ? e.message : 'Google sign-in failed.'); }
   busy(''); render();
 }
@@ -420,6 +424,7 @@ async function runScan(token) {
 // ---------- actions ----------
 const find = id => st().subs.find(s => s.id === id);
 const actions = {
+  lockAfter() { const steps = [0, 15, 60, 480], k = st().settings; k.lockAfter = steps[(steps.indexOf(k.lockAfter || 0) + 1) % steps.length]; S.save(); render(); },
   theme() { st().settings.theme = st().settings.theme === 'light' ? 'dark' : 'light'; S.save(); render(); },
   add() { ui.sheet = { type: 'add' }; render(); },
   sheet(el) { const type = el.dataset.sheet === 'pin' && !st().lock.pinHash ? 'setlock' : el.dataset.sheet; ui.sheet = { type, id: el.dataset.id || '' }; render(); },
@@ -469,10 +474,11 @@ const forms = {
     render(); afterUnlock();
   },
   async unlock(fd) {
-    if (Date.now() < blockedUntil) { ui.err = 'Too many tries. Wait ' + Math.ceil((blockedUntil - Date.now()) / 1000) + ' seconds.'; return render(); }
-    if (await L.checkPin(String(fd.get('pin')), st().lock)) return unlocked();
-    if (++fails >= 5) { blockedUntil = Date.now() + 30000; fails = 0; }
-    ui.err = 'Wrong passcode.'; render();
+    const lk = st().lock, wait = (lk.until || 0) - Date.now();
+    if (wait > 0) { ui.err = 'Too many tries. Wait ' + (wait > 90000 ? Math.ceil(wait / 60000) + ' minutes.' : Math.ceil(wait / 1000) + ' seconds.'); return render(); }
+    if (await L.checkPin(String(fd.get('pin')), lk)) return unlocked();
+    lk.fails = (lk.fails || 0) + 1; if (lk.fails >= 5) lk.until = Date.now() + Math.min(30000 * Math.pow(2, lk.fails - 5), 3600000);   // 30s, 1m, 2m ... up to an hour
+    S.save(false); ui.err = lk.fails >= 5 ? 'Wrong passcode. Too many tries, wait before the next one.' : 'Wrong passcode.'; render();
   },
   async setlock(fd) {
     const pin = String(fd.get('pin')); if (!/^\d{4,8}$/.test(pin)) { ui.sheet.err = 'The passcode must be 4 to 8 digits.'; return render(); }
@@ -535,9 +541,10 @@ document.addEventListener('change', e => { const k = e.target.dataset && e.targe
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && ui.sheet) { ui.sheet = null; render(); } });
 addEventListener('hashchange', () => { ui.sheet = null; render(); if (!(wideQ.matches && route().name === 'sub')) scrollTo(0, 0); });
 wideQ.addEventListener('change', render);
+addEventListener('pagehide', () => { if (!ui.locked && st().profile) seen(); });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { hiddenAt = Date.now(); return; }
-  if (st().profile && st().lock.on && !ui.locked && hiddenAt && Date.now() - hiddenAt > 120000) { ui.locked = true; ui.sheet = null; ui.pinMode = false; ui.err = ''; render(); if (ui.bio && st().lock.credId) tryFace(true); }
+  if (document.hidden) { hiddenAt = Date.now(); if (!ui.locked && st().profile) seen(); return; }
+  if (st().profile && st().lock.on && !ui.locked && hiddenAt && Date.now() - hiddenAt > Math.max(120000, (st().settings.lockAfter || 0) * 60000)) { ui.locked = true; ui.sheet = null; ui.pinMode = false; ui.err = ''; render(); if (ui.bio && st().lock.credId) tryFace(true); }
   else if (S.today() !== lastDay) { lastDay = S.today(); S.load(); render(); }
 });
 
@@ -546,7 +553,7 @@ let lastDay = S.today();
 S.load();
 const auth = G.finishAuth();
 if (auth && auth.token) pendingAuth = auth;
-ui.locked = !!(st().profile && st().lock.on && !(auth && returning()));
+ui.locked = !!(st().profile && st().lock.on && !(auth && returning()) && !(st().settings.lockAfter > 0 && away() < st().settings.lockAfter * 60000));
 render();
 if (auth && auth.error) toast(auth.error);
 if (ui.locked && ui.bio && st().lock.credId) tryFace(true);

@@ -1,7 +1,7 @@
 // Read-only Gmail scan, run entirely in the browser.
 // Sign-in is a redirect to Google and back. The access token is held in memory for the scan and never stored.
 import { CATALOG } from './catalog.js';
-import { iso } from './detect.js';
+import { iso, findTotal } from './detect.js';
 
 const SCOPES = { gmail: 'https://www.googleapis.com/auth/gmail.readonly', signin: 'openid email profile https://www.googleapis.com/auth/drive.appdata' }, API = 'https://gmail.googleapis.com/gmail/v1/users/me/';
 export const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/, '');
@@ -51,7 +51,6 @@ function bodyText(payload) {
 }
 
 const WORDS = ['receipt', 'invoice', 'subscription', 'renewal', 'renews', 'renewed', 'payment', 'membership', 'trial', 'billing', 'billed', 'charged', 'cancelled', 'canceled', 'price'];
-const MONEY = /[$₹]|\bRs\.?\s?\d|\bINR\b|\bUSD\b/i;
 
 // Scan one inbox. onProgress(done, total). Returns { email, messages } in the shape detect.readEmails expects.
 export async function scan(token, onProgress = () => {}) {
@@ -68,7 +67,8 @@ export async function scan(token, onProgress = () => {}) {
     let msg = await api(token, 'messages/' + id + '?format=metadata&metadataHeaders=From&metadataHeaders=Subject');
     const out = { from: header(msg, 'from'), subject: header(msg, 'subject'), snippet: decode(msg.snippet), date: iso(new Date(+msg.internalDate)), account: email };
     // A receipt whose preview shows no amount: open the message itself to find the total.
-    if (!MONEY.test(out.subject + ' ' + out.snippet) && /receipt|invoice|payment|renew|billed|charged|order/i.test(out.subject) && full < 250) { full++; msg = await api(token, 'messages/' + id + '?format=full'); out.body = bodyText(msg.payload); }
+    // Also when the preview shows a price but no total: the total with tax is further down.
+    if (/receipt|invoice|payment|renew|billed|charged|order/i.test(out.subject) && !findTotal(out.subject + ' ' + out.snippet) && full < 400) { full++; msg = await api(token, 'messages/' + id + '?format=full'); out.body = bodyText(msg.payload); }
     onProgress(++done, list.length);
     return out;
   })).filter(Boolean);

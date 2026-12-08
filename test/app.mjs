@@ -11,7 +11,7 @@ const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
 // In a plain browser tab Face ID must not be offered; the lock is the passcode.
 { const tab = await ctx.newPage(); await tab.route(/fonts\.|google\.com|er-api/, r => r.abort()); await tab.goto(URL0); await tab.click('[data-act=create]'); await tab.fill('[name=name]', 'Tab'); await tab.fill('[name=pin]', '1234'); await tab.fill('[name=pin2]', '1234'); await tab.click('button[type=submit]');
-  await tab.waitForSelector('.empty'); assert.equal(await tab.locator('.sheet').count(), 0, 'no Face ID offer in a browser tab'); await tab.click('.top a[aria-label=Settings]'); assert.match(await tab.locator('.kv').first().innerText(), /Passcode when opening/);
+  await tab.waitForSelector('.empty'); assert.equal(await tab.locator('.sheet').count(), 0, 'no Face ID offer in a browser tab'); await tab.click('.top a[aria-label=Settings]'); await tab.waitForSelector('.limit'); assert.match(await tab.locator('.main').innerText(), /Passcode when opening/); assert.match(await tab.locator('.main').innerText(), /Account on this device only[\s\S]*Log out/);
   await tab.reload(); await tab.waitForSelector('form[data-form=unlock]'); assert.equal(await tab.locator('[data-act=face]').count(), 0); await tab.evaluate(() => localStorage.clear()); await tab.close(); console.log('ok  browser tab: passcode only, no Face ID'); }
 await ctx.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));   // from here on, behave like the Home Screen app
 const page = await ctx.newPage();
@@ -184,7 +184,7 @@ await ok('Google sign-in creates the account and saves to Drive', async () => {
 await ok('a second device signs in and gets the same data, then both sides join', async () => {
   const b = await device(false); await b.click('[data-act=google]'); await b.waitForSelector('.rows .row', { timeout: 15000 });
   assert.match(await b.locator('.rows').innerText(), /Hulu[\s\S]*\$9\.99/); assert.match(await toastOf(b), /1 subscription in sync/);
-  await b.click('.sheet [data-act=close]'); await b.click('.top a[aria-label=Settings]'); await b.waitForSelector('.limit'); assert.match(await b.locator('.main').innerText(), /Signed in as bharath\.test@gmail\.com[\s\S]*Saved to your Google Drive/);
+  await b.click('.sheet [data-act=close]'); await b.click('.top a[aria-label=Settings]'); await b.waitForSelector('.limit'); assert.match(await b.locator('.main').innerText(), /Bharath[\s\S]*bharath\.test@gmail\.com[\s\S]*Log out[\s\S]*Saved to your Google Drive/);
   // the other device adds something meanwhile; this one adds too, after its hour of access is over
   drive.body.subs.push({ ...drive.body.subs[0], id: 'spotify', serviceId: 'spotify', name: 'Spotify', price: 11.99 }); drive.body.updatedAt = Date.now();
   await b.reload(); await b.waitForSelector('.limit'); await b.click('.nav .plus'); await b.click('.sheet [data-sheet=sub]'); await b.fill('[name=name]', 'Notion'); await b.fill('[name=price]', '10'); await b.click('.sheet button[type=submit]'); await b.waitForSelector('.detail');
@@ -192,7 +192,26 @@ await ok('a second device signs in and gets the same data, then both sides join'
   await b.click('.notice [data-act=google]'); await b.waitForFunction(() => /in sync/.test((document.getElementById('toast') || {}).textContent || ''), null, { timeout: 15000 });
   await b.waitForSelector('.rows .row'); const rows = await b.locator('.rows').innerText(); for (const n of ['Hulu', 'Spotify', 'Notion']) assert.match(rows, new RegExp(n));
   assert.deepEqual(drive.body.subs.map(x => x.id).sort(), ['hulu', 'notion', 'spotify']); assert.doesNotMatch(await b.locator('.main').innerText(), /not in your Google Drive yet/);
+  await b.click('.top a[aria-label=Settings]'); await b.waitForSelector('.limit'); await b.click('[data-sheet=signout]'); assert.match(await b.locator('.sheet').innerText(), /Log out\?[\s\S]*stays in your Google Drive/);
+  await b.click('.sheet [data-act=erase]'); await b.waitForSelector('.gate [data-act=google]'); assert.equal(await b.evaluate(() => localStorage.getItem('subs.v1')), null, 'logging out leaves nothing on the device');
   await b.context().close();
+});
+await ok('data saved by the first version is cleaned up: store mail is not a membership, old offers are dropped', async () => {
+  const c = await browser.newContext({ viewport: { width: 390, height: 844 } }); await c.route(/fonts\.|google\.com\/s2|er-api/, r => r.abort()); const pg = await c.newPage(); await pg.goto(URL0);
+  await pg.evaluate(() => { const pay = (d, a, src) => ({ d, a, src }), sub = (id, name, payments, extra) => ({ id, serviceId: id, name, price: payments[payments.length - 1].a, currency: 'USD', cycle: 'monthly', since: payments[0].d, payments, nextBill: '2099-01-01', status: 'active', conf: 'sure', card: '', sources: ['me@gmail.com'], ...extra });
+    localStorage.setItem('subs.v1', JSON.stringify({ v: 1, profile: { name: 'Old' }, lock: { on: false }, settings: {}, ignored: [], emails: [], cards: [], ledger: [], offers: [{ id: 'amazon:x', serviceId: 'prime', name: 'Amazon Prime', title: '60% off headphones', date: new Date().toISOString().slice(0, 10) }],
+      subs: [sub('prime', 'Amazon Prime', [pay('2026-10-01', 23.18, 'email'), pay('2026-11-01', 7.58, 'email')]), sub('uberone', 'Uber One', [pay('2026-10-03', 9.99, 'card'), pay('2026-11-03', 9.99, 'card'), pay('2026-11-20', 31.4, 'email')]), sub('netflix', 'Netflix', [pay('2026-10-12', 17.99, 'email'), pay('2026-11-12', 17.99, 'email')])] })); });
+  await pg.reload(); await pg.waitForSelector('.rows .row'); const rows = await pg.locator('.rows').innerText();
+  assert.doesNotMatch(rows, /Amazon Prime/); assert.match(rows, /Uber One[\s\S]*\$9\.99/); assert.match(rows, /Netflix[\s\S]*\$17\.99/);
+  await pg.click('.nav a[href="#/offers"]'); await pg.waitForSelector('.empty'); assert.match(await pg.locator('.main').innerText(), /No offers right now/);
+  await pg.click('.nav a[href="#/"]'); await pg.click('.top a[aria-label=Settings]'); await pg.waitForSelector('.limit'); await pg.click('[data-act=lockToggle]'); await pg.fill('.sheet [name=pin]', '1357'); await pg.click('.sheet button[type=submit]');
+  await pg.waitForSelector('[data-act=lockAfter]'); assert.match(await pg.locator('[data-act=lockAfter]').innerText(), /Every time/); await pg.reload(); await pg.waitForSelector('form[data-form=unlock]');
+  for (let k = 0; k < 5; k++) { await pg.fill('[name=pin]', '0000'); await pg.click('button[type=submit]'); await pg.waitForFunction(() => document.querySelector('.err') && document.querySelector('[name=pin]').value === ''); }
+  await pg.reload(); await pg.fill('[name=pin]', '1357'); await pg.click('button[type=submit]'); assert.match(await pg.locator('.err').innerText(), /Too many tries/, 'the lockout survives a reload');
+  await pg.evaluate(() => { const s = JSON.parse(localStorage.getItem('subs.v1')); s.lock.until = 0; s.lock.fails = 0; localStorage.setItem('subs.v1', JSON.stringify(s)); }); await pg.reload();
+  await pg.fill('[name=pin]', '1357'); await pg.click('button[type=submit]'); await pg.waitForSelector('.limit'); await pg.click('[data-act=lockAfter]'); assert.match(await pg.locator('[data-act=lockAfter]').innerText(), /15 minutes/);
+  await pg.reload(); await pg.waitForSelector('.limit'); assert.equal(await pg.locator('form[data-form=unlock]').count(), 0, 'within the chosen time it opens without asking');
+  await c.close();
 });
 assert.deepEqual(errors, [], 'no script errors');
 await browser.close();

@@ -1,6 +1,6 @@
 // Subscription detection: statement parsing, recurring-charge detection, email receipt parsing, merging.
 // Pure functions, no DOM, so the same code runs in the page and in the node tests.
-import { findByText, findByName, findBySender } from './catalog.js';
+import { service, findByText, findByName, findForEmail } from './catalog.js';
 
 const pad = n => String(n).padStart(2, '0');
 export const iso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
@@ -110,7 +110,8 @@ export function buildSubs(items, today) {
   for (const it of items) { if (!it.key) continue; let g = groups.get(it.key); if (!g) groups.set(it.key, g = { key: it.key, svc: it.svc, name: it.name, list: [] }); g.list.push(it); }
   const subs = [];
   for (const g of groups.values()) {
-    const list = dedupe(g.list.sort((a, b) => a.date < b.date ? -1 : 1)), last = list[list.length - 1];
+    let list = dedupe(g.list.sort((a, b) => a.date < b.date ? -1 : 1)); if (g.svc && !g.svc.loose) list = dropOutliers(list);
+    const last = list[list.length - 1];
     if (diffDays(last.date, today) > 420) continue;
     let c = classify(list, !!g.svc && !g.svc.loose), conf = 'sure';
     if (!c) { if (g.svc && !g.svc.loose && diffDays(last.date, today) <= 45) { c = { cycle: 'monthly' }; conf = 'likely'; } else continue; }
@@ -119,7 +120,23 @@ export function buildSubs(items, today) {
   }
   return subs;
 }
-function dedupe(list) { const out = []; for (const p of list) { const q = out[out.length - 1]; if (q && Math.abs(q.amount - p.amount) < 0.01 && diffDays(q.date, p.date) <= 3) { if (p.src === 'card' && q.src !== 'card') { out[out.length - 1] = { ...p, srcLabel: q.srcLabel || p.srcLabel }; } continue; } out.push(p); } return out; }
+// One charge can show up twice: on the card and in an email, or in an email first without tax and then with it.
+// Two entries within 3 days are the same charge when the amounts match, or when one came from email and they are within 30%.
+function dedupe(list) {
+  const out = [];
+  for (const p of list) {
+    const q = out[out.length - 1], hi = q && Math.max(q.amount, p.amount), lo = q && Math.min(q.amount, p.amount);
+    if (q && diffDays(q.date, p.date) <= 3 && (hi - lo < 0.01 || ((q.src === 'email' || p.src === 'email') && hi <= lo * 1.3))) {
+      const takeNew = p.src === 'card' ? q.src !== 'card' : q.src !== 'card' && p.amount > q.amount;   // the card amount is what was paid; otherwise the larger one includes tax
+      if (takeNew) out[out.length - 1] = { ...p, srcLabel: q.srcLabel || p.srcLabel };
+      continue;
+    }
+    out.push(p);
+  }
+  return out;
+}
+// A known service has one price. A charge far from the usual amount is something else bought from the same company.
+function dropOutliers(list) { if (list.length < 3) return list; const med = median(list.slice(-8).map(p => p.amount)), keep = list.filter(p => Math.abs(p.amount - med) <= med * 0.4); return keep.length >= 2 ? keep : list; }
 
 export function txnsToItems(txns, { currency, card }) {
   return txns.map(t => { const svc = findByText(t.desc), mk = merchantKey(t.desc); return { key: svc ? svc.id : (mk ? 'm:' + mk : ''), svc, name: svc ? svc.name : pretty(mk), date: t.date, amount: t.amount, currency, src: 'card', srcLabel: card, card }; });
@@ -135,16 +152,27 @@ export function findMoney(text) {
 }
 // In a full email body, take the amount that sits next to "total" or "charged", not the first number on the page.
 export function findTotal(body) {
-  const m = body.match(/(?:grand total|order total|total|amount (?:paid|charged|due|billed)|you paid|you were charged|charged|payment of|billed)[^$₹\d]{0,40}((?:US\$|\$|USD\s?|₹|Rs\.?\s?|INR\s?)\s?\d[\d,]*(?:\.\d{1,2})?)/i);
-  return m ? findMoney(m[1]) : null;
+  // "Subtotal" and "total savings" are not what was charged. Of the real totals take the largest, because tax is added last.
+  let best = null;
+  for (const m of String(body).matchAll(/(sub\s?)?(?:grand total|order total|total(?: paid| charged| due| amount)?|amount (?:paid|charged|due|billed)|you paid|you were charged|payment of)( savings| discount| saved)?[^$₹\d]{0,40}((?:US\$|\$|USD\s?|₹|Rs\.?\s?|INR\s?)\s?\d[\d,]*(?:\.\d{1,2})?)/gi)) {
+    if (m[1] || m[2]) continue; const v = findMoney(m[3]); if (v && (!best || v.amount > best.amount)) best = v;
+  }
+  return best;
 }
 const RX = {
   cancel: /(subscription|membership|plan|account)[^.]{0,40}(cancel+ed|has ended|been cancel)|cancel+ation (is )?(confirm|complete|request)|sorry to see you go|you.ve cancel+ed/i,
   trial: /free trial|trial (ends|is ending|will end|expires|period)/i,
   price: /price (change|increase|update|is changing|will (change|increase))|new price|updating (our|your) (price|plan)/i,
   receipt: /receipt|invoice|payment|charged|billed|renew|thank you for (your )?(order|purchase|subscri)|order confirm|subscription|membership|statement/i,
-  offer: /\d{1,2}\s?% off|save (\$|₹|rs)|special offer|limited[- ]time|exclusive (offer|deal)|discount|come back|months? (for|at) (\$|₹|rs)|free for \d|half price|offer ends/i
+  strong: /receipt|invoice|payment (?:received|successful|confirm)|charged|billed|thank you for your (?:payment|purchase|order)/i
 };
+// An offer here means a cheaper price on the subscription itself, not a sale on things the company sells.
+const OFFER = {
+  deal: /\d{1,2}\s?% off|half price|save (?:\$|₹|rs\.?\s?)\s?\d|\d+ months? (?:for|at|free)|for less|special (?:price|offer)|limited[- ]time (?:offer|price|deal)|\boffer\b|free for \d+ (?:month|week|day)|months? free|discount/i,
+  plan: /subscri|member|\bplan\b|premium|\bplus\b|\bpro\b|annual|yearly|monthly|per month|\/mo\b|a month|months?\b|upgrade|renew|rejoin|come back|resubscribe|trial/i,
+  shop: /\border|shipp|deliver|\bcart\b|deals? of the day|shop now|\bitems?\b|\bproducts?\b|gift card|\bsale\b/i
+};
+export const offerLike = text => OFFER.deal.test(text) && OFFER.plan.test(text) && !OFFER.shop.test(text);
 export function senderOf(from) { const m = String(from || '').match(/<?([^<>\s@]+)@([^<>\s]+)>?\s*$/); const name = String(from || '').replace(/<.*$/, '').replace(/"/g, '').trim(); return { domain: m ? m[2].toLowerCase() : '', name }; }
 const rootDomain = d => d.split('.').slice(-2).join('.');
 
@@ -153,15 +181,16 @@ export function readEmails(messages) {
   const items = [], events = [], offers = [];
   for (const m of messages) {
     const { domain, name } = senderOf(m.from), text = (m.subject || '') + ' . ' + (m.snippet || '');
-    const svc = findBySender(domain) || findByName(m.subject) || findByText(m.subject);
+    const svc = findForEmail(domain, text) || findByName(m.subject) || findByText(m.subject);
     const key = svc ? svc.id : (domain ? 'e:' + rootDomain(domain) : ''); if (!key) continue;
     const label = svc ? svc.name : (name || rootDomain(domain));
     if (RX.cancel.test(text)) { events.push({ type: 'cancel', key, date: m.date }); continue; }
     if (RX.price.test(text)) events.push({ type: 'price', key, date: m.date, text: m.subject });
-    const isOffer = RX.offer.test(text), money = findMoney(text) || (m.body && !isOffer ? findTotal(m.body) : null), isReceipt = money && RX.receipt.test(text) && !isOffer;
+    const isOffer = !RX.strong.test(m.subject || '') && offerLike(text);
+    const money = findTotal(text) || (m.body && !isOffer ? findTotal(m.body) : null) || findMoney(text), isReceipt = money && RX.receipt.test(text) && !isOffer;
     if (RX.trial.test(text) && !isReceipt) events.push({ type: 'trial', key, date: m.date, name: label, svc, money });
     if (isReceipt) items.push({ key, svc, name: label, date: m.date, amount: money.amount, currency: money.currency, src: 'email', srcLabel: m.account });
-    else if (isOffer && svc) offers.push({ id: key + ':' + m.date, key, serviceId: svc.id, name: label, title: m.subject, text: m.snippet || '', date: m.date });
+    else if (isOffer && svc && !svc.loose) offers.push({ id: key + ':' + m.date, key, serviceId: svc.id, name: label, title: m.subject, text: m.snippet || '', date: m.date });
   }
   return { items, events, offers };
 }
@@ -173,7 +202,8 @@ export function mergeSubs(saved, found, today) {
   for (const f of found) {
     const s = byId.get(f.id);
     if (!s) { out.push(f); byId.set(f.id, f); continue; }
-    const all = dedupe([...s.payments, ...f.payments].map(p => ({ date: p.d, amount: p.a, src: p.src })).sort((a, b) => a.date < b.date ? -1 : 1));
+    let all = dedupe([...s.payments, ...f.payments].map(p => ({ date: p.d, amount: p.a, src: p.src })).sort((a, b) => a.date < b.date ? -1 : 1));
+    const sv = service(s.serviceId); if (sv && !sv.loose) all = dropOutliers(all);
     s.payments = all.map(p => ({ d: p.date, a: p.amount, src: p.src }));
     s.sources = [...new Set([...(s.sources || []), ...(f.sources || [])])];
     if (!s.card && f.card) s.card = f.card;

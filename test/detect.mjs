@@ -130,4 +130,37 @@ ok('merge card and email, keep user edits, confirm cancellation', () => {
   const sp = all.find(s => s.id === 'spotify'); D.refresh(all, '2027-01-02'); assert.equal(sp.nextBill, '2027-01-15');
 });
 
+
+ok('store emails are not the membership unless they say so', () => {
+  const day = k => D.addDays(today, -k), from = 'Amazon.com <auto-confirm@amazon.com>';
+  const orders = [70, 41, 9].map((k, i) => ({ from, subject: 'Your Amazon.com order of "USB cable"', snippet: 'Order total: $' + [23.18, 51.02, 7.58][i], date: day(k), account: 'me@gmail.com' }));
+  let r = D.readEmails(orders); assert.ok(r.items.every(i => i.key === 'amazon'), 'orders stay plain Amazon');
+  assert.equal(D.buildSubs(r.items, today).length, 0, 'three different orders are not a subscription');
+  const prime = [65, 35, 5].map(k => ({ from, subject: 'Your Amazon Prime membership payment', snippet: 'We charged $14.99 plus tax. Total: $16.04', date: day(k), account: 'me@gmail.com' }));
+  r = D.readEmails([...orders, ...prime]); const subs = D.buildSubs(r.items, today);
+  assert.equal(subs.length, 1); assert.equal(subs[0].id, 'prime'); assert.equal(subs[0].price, 16.04, 'the total with tax, not an order amount');
+  const uber = [1, 2, 3].map(k => ({ from: 'Uber Receipts <noreply@uber.com>', subject: 'Your Tuesday trip with Uber', snippet: 'Total $' + (11 + k * 7), date: day(k * 30), account: 'me@gmail.com' }));
+  assert.ok(!D.readEmails(uber).items.some(i => i.key === 'uberone'), 'ride receipts are not Uber One');
+});
+
+ok('totals include tax', () => {
+  assert.deepEqual(D.findTotal('Max plan $100.00 Subtotal $100.00 Tax (18%) $18.00 Total $118.00 Amount paid $118.00'), { amount: 118, currency: 'USD' });
+  assert.deepEqual(D.findTotal('Total excluding tax $100.00 Total $118.00'), { amount: 118, currency: 'USD' });
+  assert.deepEqual(D.findTotal('Total savings $40.00 Order total: ₹1,499.00'), { amount: 1499, currency: 'INR' });
+  assert.equal(D.findTotal('Premium Individual $11.99'), null);
+  const stripe = k => ({ from: 'Anthropic, PBC <receipts@mail.anthropic.com>', subject: 'Your receipt from Anthropic, PBC', snippet: 'Max plan $100.00', body: 'Receipt Max plan $100.00 Subtotal $100.00 Tax $18.00 Total $118.00 Amount paid $118.00', date: D.addDays(today, -k), account: 'me@gmail.com' });
+  const fresh = D.buildSubs(D.readEmails([stripe(64), stripe(34), stripe(4)]).items, today)[0]; assert.equal(fresh.id, 'claude'); assert.equal(fresh.price, 118);
+  // an earlier scan saved $100 for the same days; the new reading replaces it instead of sitting beside it
+  const old = { ...fresh, price: 100, payments: fresh.payments.map(p => ({ ...p, a: 100 })) };
+  const merged = D.mergeSubs([old], [fresh], today)[0]; assert.equal(merged.payments.length, 3); assert.equal(merged.price, 118); assert.equal(D.paidTotal(merged), 354);
+});
+
+ok('offers are subscription discounts only', () => {
+  const yes = ['Come back for less: 3 months at $9.99', 'Save 50% off Premium Duo', 'Get 3 months free when you rejoin', 'Special offer: annual plan at half price', '40% off your first year of membership'];
+  const no = ['Up to 60% off headphones. Shop now', 'Your order has shipped', 'New on Netflix this week', 'Your plan renews on Dec 12 at $17.99 a month', '20% off gift cards this weekend', 'Sale: 30% off items in your cart'];
+  for (const t of yes) assert.ok(D.offerLike(t), 'should be an offer: ' + t);
+  for (const t of no) assert.ok(!D.offerLike(t), 'should not be an offer: ' + t);
+  const r = D.readEmails([{ from: 'Amazon <store-news@amazon.com>', subject: 'Save 30% off your next plan upgrade', snippet: '', date: today, account: 'a' }, { from: 'Spotify <no-reply@spotify.com>', subject: 'Your Spotify receipt', snippet: 'Premium plan, 3 months at $9.99 charged', date: today, account: 'a' }]);
+  assert.equal(r.offers.length, 0, 'a store newsletter and a receipt are not offers');
+});
 console.log(`\n${n} test groups passed`);
