@@ -220,6 +220,13 @@ await ok('a second device signs in and gets the same data, then both sides join'
   await b.click('.nav .plus'); await b.click('.sheet [data-sheet=sub]'); await b.fill('[name=name]', 'Notion'); await b.fill('[name=price]', '10'); await b.click('.sheet button[type=submit]'); await b.waitForSelector('.detail');
   await b.waitForFunction(() => { const s = JSON.parse(localStorage.getItem('subs.v1')); return s.syncedAt >= s.updatedAt; }, null, { timeout: 10000 });
   assert.deepEqual(drive.body.subs.map(x => x.id).sort(), ['hulu', 'notion', 'spotify']); await b.click('.back'); await b.waitForSelector('.rows'); assert.doesNotMatch(await b.locator('.main').innerText(), /not in your Google Drive yet/);
+  // opening again when nothing changed: the background sync must not redraw the screen
+  await b.context().addInitScript(() => { window.__draws = 0; new MutationObserver(list => { window.__draws += list.filter(m => m.target.id === 'app' && m.addedNodes.length).length; }).observe(document, { childList: true, subtree: true }); });
+  const settled = () => b.waitForFunction(() => { const s = JSON.parse(localStorage.getItem('subs.v1')); return Date.now() - (+localStorage.getItem('subs.autosync') || 0) < 60000 && s.syncedAt >= s.updatedAt; }, null, { timeout: 15000 });
+  await b.evaluate(() => localStorage.removeItem('subs.autosync')); await b.reload(); await b.waitForSelector('.rows .row'); await settled(); await b.waitForTimeout(3500); await settled();   // one opening to let everything reach Drive
+  const trips = drive.scopes.length; await b.evaluate(() => localStorage.removeItem('subs.autosync')); await b.reload(); await b.waitForSelector('.rows .row');
+  await b.waitForFunction(() => Date.now() - (+localStorage.getItem('subs.autosync') || 0) < 60000 && JSON.parse(localStorage.getItem('subs.v1')).syncedAt > Date.now() - 20000, null, { timeout: 15000 }); await b.waitForTimeout(1500);
+  assert.equal(drive.scopes.length, trips + 1, 'it did sync'); assert.equal(await b.evaluate(() => window.__draws), 1, 'the screen was drawn once, not again after the sync');
   await b.evaluate(() => { location.hash = '#/settings'; }); await b.waitForSelector('.limit'); await b.click('[data-sheet=signout]'); assert.match(await b.locator('.sheet').innerText(), /Log out\?[\s\S]*stays in your Google Drive/);
   await b.click('.sheet [data-act=erase]'); await b.waitForSelector('.gate [data-act=google]'); assert.equal(await b.evaluate(() => localStorage.getItem('subs.v1')), null, 'logging out leaves nothing on the device');
   await b.context().close();
@@ -230,7 +237,7 @@ await ok('on an iPhone the sync on opening makes the trip itself and still needs
   drive.body.subs.push({ ...drive.body.subs[0], id: 'hulu2', serviceId: null, name: 'Gym Pass', price: 30 }); drive.body.updatedAt = Date.now(); const before = drive.scopes.length;
   await c.evaluate(() => localStorage.removeItem('subs.autosync')); await c.reload(); await c.waitForFunction(() => /Gym Pass/.test((document.querySelector('.rows') || {}).textContent || ''), null, { timeout: 15000 });
   assert.equal(drive.scopes.length, before + 1, 'one quiet trip to Google');
-  await c.reload(); await c.waitForSelector('.rows .row'); assert.equal(drive.scopes.length, before + 1, 'and not again within two minutes');
+  await c.reload(); await c.waitForSelector('.rows .row'); assert.equal(drive.scopes.length, before + 1, 'and not again for hours, because on an iPhone the trip is visible');
   await c.context().close();
 });
 await ok('data saved by the first version is cleaned up: store mail is not a membership, old offers are dropped', async () => {

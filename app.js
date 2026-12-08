@@ -17,6 +17,7 @@ const wideQ = matchMedia('(min-width: 960px)');
 const ui = { locked: false, pinMode: false, err: '', sheet: null, sel: '', openCard: null, month: 0, smonth: 0, sview: 'card', openSection: '', openCardSp: '', openShop: '', menu: false, bio: false, creating: false };
 let pendingAuth = null, driveToken = null, syncTimer = 0, toastTimer = 0, lastTotal = null, hiddenAt = 0;
 const logoOK = new Set(), logoBad = new Set();
+try { JSON.parse(localStorage.getItem('subs.logos') || '[]').forEach(d => logoOK.add(d)); } catch (e) {}
 // Inside another page's frame (a preview), Google sign-in and file downloads are blocked by the browser.
 const framed = (() => { try { return window.top !== window; } catch (e) { return true; } })(), FRAMED = 'This only works when the app is opened at its own address, not inside a preview.';
 // On iPhone and iPad, Safari and the Home Screen icon keep separate storage, so an account made in one is not in the other.
@@ -59,7 +60,7 @@ function tile(s, cls = '') {
   const img = dom && !logoBad.has(dom) ? `<img src="${esc(logoUrl(dom))}" data-dom="${esc(dom)}" alt="" referrerpolicy="no-referrer">` : '';
   return `<span class="tile ${cls}${dom && logoOK.has(dom) ? ' has' : ''}" aria-hidden="true"><b>${esc((s.name || '?').trim().charAt(0).toUpperCase())}</b>${img}</span>`;
 }
-document.addEventListener('load', e => { const i = e.target; if (i.tagName !== 'IMG' || !i.dataset.dom) return; if (i.naturalWidth >= 32) { logoOK.add(i.dataset.dom); i.parentNode.classList.add('has'); } else { logoBad.add(i.dataset.dom); i.remove(); } }, true);
+document.addEventListener('load', e => { const i = e.target; if (i.tagName !== 'IMG' || !i.dataset.dom) return; if (i.naturalWidth >= 32) { if (!logoOK.has(i.dataset.dom)) { logoOK.add(i.dataset.dom); try { localStorage.setItem('subs.logos', JSON.stringify([...logoOK].slice(-300))); } catch (e) {} } i.parentNode.classList.add('has'); } else { logoBad.add(i.dataset.dom); i.remove(); } }, true);
 document.addEventListener('error', e => { const i = e.target; if (i.tagName === 'IMG' && i.dataset && i.dataset.dom) { logoBad.add(i.dataset.dom); i.remove(); } }, true);
 
 // What a subscription's row says: when it bills, how urgent that is, and the price line.
@@ -291,7 +292,7 @@ ${st().profile.google ? `<div><span class="k2"><span>Saved to your Google Drive<
 ${ui.bio && st().lock.on && !st().lock.credId ? `<div><span class="k2"><span>Face ID is not set up on this device</span><small>Right now it asks for your passcode</small></span><button class="btn ghost small" data-act="faceOn">Set up</button></div>` : ''}
 ${st().lock.on ? `<div><span class="k2"><span>Ask again after</span><small>How long the app can be closed before it locks</small></span><button class="btn ghost small" data-act="lockAfter">${GRACE[s.lockAfter] || GRACE[0]}</button></div>` : ''}
 <div><span>Passcode</span><button class="btn ghost small" data-act="sheet" data-sheet="pin">${st().lock.pinHash ? 'Change' : 'Set'}</button></div>
-${st().profile.google ? `<div><span class="k2"><span>Sync when the app opens</span><small>Pulls your data and checks for new mail as the app starts</small></span><button class="switch" role="switch" ${on(s.openSync !== false)} data-act="flag" data-id="openSync" aria-label="Sync when the app opens"></button></div>` : ''}
+${st().profile.google ? `<div><span class="k2"><span>Sync when the app opens</span><small>${NO_FRAME_COOKIES ? 'On iPhone this shows a short Syncing screen, at most every 8 hours' : 'Pulls your data and checks for new mail as the app starts'}</small></span><button class="switch" role="switch" ${on(s.openSync !== false)} data-act="flag" data-id="openSync" aria-label="Sync when the app opens"></button></div>` : ''}
 <div><span>Alert me at 70%</span><button class="switch" role="switch" ${on(s.alert70)} data-act="flag" data-id="alert70" aria-label="Alert me at 70 percent"></button></div>
 <div><span>Alert me when I go over</span><button class="switch" role="switch" ${on(s.alertOver)} data-act="flag" data-id="alertOver" aria-label="Alert me when I go over"></button></div>
 </div>
@@ -447,16 +448,18 @@ function afterUnlock() {
 // After "Continue with Google": find out who it is, fetch the copy in their Drive, join it with this device, save it back.
 // Sync by itself when the app opens, with nothing to tap. Where the browser allows it, Google is asked from a hidden frame and the
 // screen never changes. On Safari and every iPhone browser that is blocked, so the page makes the trip itself before anything is drawn,
-// behind a "Syncing" screen. After a failed try it waits 6 hours, and the Sync now button stays available.
+// behind a "Syncing" screen, and no more than once in 8 hours because that trip is visible. After a failed try it waits 6 hours.
 const NO_FRAME_COOKIES = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || (/Safari/.test(navigator.userAgent) && !/Chrome|Chromium|Edg|OPR|Android/.test(navigator.userAgent));
 function openSyncDue() {
   const p = st().profile; if (!GOOGLE_CLIENT_ID || framed || !p || !p.google || st().loggedOut || st().settings.openSync === false || !navigator.onLine) return false;
   try { const now = Date.now(), last = +localStorage.getItem('subs.autosync') || 0, failed = +localStorage.getItem('subs.autosyncFail') || 0;
-    if (now - last < 120000 || now - failed < 6 * 3600000) return false; localStorage.setItem('subs.autosync', String(now)); return true; } catch (e) { return false; }
+    if (now - last < (NO_FRAME_COOKIES ? 8 * 3600000 : 120000) || now - failed < 6 * 3600000) return false; localStorage.setItem('subs.autosync', String(now)); return true; } catch (e) { return false; }
 }
 const syncFailed = () => { try { localStorage.setItem('subs.autosyncFail', String(Date.now())); } catch (e) {} };
+// What the screen shows, as one string: used to skip redrawing when a background sync changed nothing.
+const content = () => { const d = S.syncData(); delete d.updatedAt; return JSON.stringify(d); }, shown = () => content() + (st().updatedAt > st().syncedAt);
 async function runSignIn(token, quiet, mail) {
-  let okay = false;
+  let okay = false; const was = quiet ? shown() : '';
   if (!quiet) busy('Signing in…');
   try {
     const who = await Y.whoAmI(token), p = st().profile; if (!who.email) throw new Error('Google did not share your email address.');
@@ -471,14 +474,15 @@ async function runSignIn(token, quiet, mail) {
     if (!(p && p.google) && !st().lock.pinHash) ui.sheet = { type: 'setlock' };   // offered once, at the first sign-in
     okay = true;
   } catch (e) { if (!quiet) toast(e && e.message ? e.message : 'Google sign-in failed.'); }
-  busy(''); render();
+  busy(''); if (!quiet || shown() !== was) render();
   if (okay && mail) runScan(token, quiet, true);   // the same permission covers this account's mail, so read it now instead of asking again
 }
 // For the hour that Google's access lasts after signing in, later changes are saved to Drive on their own.
 S.setOnSave(() => { if (!driveToken || Date.now() - driveToken.at > 50 * 60000 || !st().profile || !st().profile.google) return; clearTimeout(syncTimer);
-  syncTimer = setTimeout(async () => { try { S.markSynced(await Y.push(driveToken.token, S.syncData(), st().driveId)); if (!ui.sheet && route().name === 'home') render(); } catch (e) { driveToken = null; } }, 2500); });
+  syncTimer = setTimeout(async () => { try { const was = shown(), id = await Y.push(driveToken.token, S.syncData(), st().driveId); S.markSynced(id); if (shown() !== was && !ui.sheet && route().name === 'home') render(); } catch (e) { driveToken = null; } }, 2500); });
 // quiet: no progress screen. chained: it follows a sign-in, so stay silent unless something was read.
 async function runScan(token, quiet, chained) {
+  const was = quiet ? shown() : '', had = content(), stamp0 = st().updatedAt;
   if (!quiet) busy('Connecting to Gmail…');
   try {
     // An inbox read before under the current rules is only read from its last scan on; otherwise the full year.
@@ -487,9 +491,10 @@ async function runScan(token, quiet, chained) {
     const res = S.ingest(D.readEmails(messages));
     let acct = st().emails.find(e => e.email === email); if (!acct) st().emails.push(acct = { email });
     acct.lastScan = t0(); acct.rules = G.RULES; S.save();
+    if (content() === had) { S.state.updatedAt = stamp0; S.save(false); }   // nothing new was found, so there is nothing new to send to Drive
     if (quiet ? res.added > 0 : !(chained && !messages.length)) toast(email + ': read ' + plural(messages.length, 'email') + (full ? ' from the last year' : ' since the last scan') + ', ' + plural(res.added, 'new subscription') + ' found');
   } catch (e) { if (!quiet) toast(e && e.message ? e.message : 'The Gmail scan failed.'); }
-  busy(''); render();
+  busy(''); if (!quiet || shown() !== was) render();
 }
 
 // ---------- actions ----------
