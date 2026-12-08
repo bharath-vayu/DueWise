@@ -240,7 +240,7 @@ function upcomingScreen() {
 <div><div class="track" role="img" aria-label="${plural(bills.length, 'bill')} ${ui.month ? 'in this month' : 'still ahead this month'}"><span class="ln"></span>${ui.month ? '' : `<span class="dn" style="width:${nowX}%"></span>`}
 ${bills.map(b => `<span class="mk" style="left:${x(b.date)}%"></span>`).join('')}${ui.month ? '' : `<span class="now" style="left:${nowX}%"></span>`}</div>
 <div class="track-l"><span>1</span>${ui.month ? '' : `<span style="color:var(--text);font-weight:700">Today, ${dShort(t)}</span>`}<span>${plural(bills.length, 'bill')}${ui.month ? '' : ' ahead'}</span><span>${dim}</span></div></div></div>
-<div class="pad" style="gap:8px">${rows ? `<button class="btn ghost small" data-act="sheet" data-sheet="remind" style="align-self:flex-start">Remind me the day before each bill</button>` : ''}${rows || `<div class="empty"><span class="muted">${st().subs.length ? 'No more bills this month.' : 'Bills show here once you have subscriptions.'}</span></div>`}</div></div>`;
+<div class="pad" style="gap:8px">${rows || `<div class="empty"><span class="muted">${st().subs.length ? 'No more bills this month.' : 'Bills show here once you have subscriptions.'}</span></div>`}</div></div>`;
 }
 
 // ---------- accounts ----------
@@ -292,7 +292,6 @@ ${ui.bio && st().lock.on && !st().lock.credId ? `<div><span class="k2"><span>Fac
 ${st().lock.on ? `<div><span class="k2"><span>Ask again after</span><small>How long the app can be closed before it locks</small></span><button class="btn ghost small" data-act="lockAfter">${GRACE[s.lockAfter] || GRACE[0]}</button></div>` : ''}
 <div><span>Passcode</span><button class="btn ghost small" data-act="sheet" data-sheet="pin">${st().lock.pinHash ? 'Change' : 'Set'}</button></div>
 ${st().profile.google ? `<div><span class="k2"><span>Sync when the app opens</span><small>Pulls your data and checks for new mail as the app starts</small></span><button class="switch" role="switch" ${on(s.openSync !== false)} data-act="flag" data-id="openSync" aria-label="Sync when the app opens"></button></div>` : ''}
-<div><span class="k2"><span>Bill reminders</span><small>An alert the day before each bill, through your Calendar</small></span><button class="btn ghost small" data-act="sheet" data-sheet="remind">Set up</button></div>
 <div><span>Alert me at 70%</span><button class="switch" role="switch" ${on(s.alert70)} data-act="flag" data-id="alert70" aria-label="Alert me at 70 percent"></button></div>
 <div><span>Alert me when I go over</span><button class="switch" role="switch" ${on(s.alertOver)} data-act="flag" data-id="alertOver" aria-label="Alert me when I go over"></button></div>
 </div>
@@ -383,10 +382,6 @@ ${err}<button class="btn" type="submit">Save and connect Gmail</button></form>`;
     body = `<form data-form="section"><h2>Rename ${esc(g.name)}</h2><p class="muted">Use a name you already have to combine sections. New purchases from ${g.keys.length === 1 ? 'this shop' : 'these ' + g.keys.length + ' shops'} go to the new name on their own.</p><label class="field">Section name<input name="name" required maxlength="40" list="sec-list" value="${esc(g.name)}" autocomplete="off"></label><datalist id="sec-list">${S.spending('0000-00-00', '9999-99-99').sections.map(n => `<option value="${esc(n)}">`).join('')}</datalist>${err}<button class="btn" type="submit">Save</button></form>`; }
   else if (sh.type === 'merchant') { const all = S.purchases().filter(p => p.key === sh.id), p = all[all.length - 1]; if (!p) return '';
     body = `<form data-form="merchant"><h2>${esc(p.name)}</h2><p class="muted">${plural(all.length, 'purchase')} found. Choose the section this shop belongs to. It is remembered for future purchases.</p><label class="field">Section<input name="name" required maxlength="40" list="sec-list" value="${esc(S.sectionOf(p))}" autocomplete="off"></label><datalist id="sec-list">${S.spending('0000-00-00', '9999-99-99').sections.map(n => `<option value="${esc(n)}">`).join('')}</datalist>${err}<button class="btn" type="submit">Save</button><button class="btn ghost danger" type="button" data-act="hideMerchant" data-id="${esc(p.key)}">Not a purchase, hide it</button></form>`; }
-  else if (sh.type === 'remind') { const n = st().subs.filter(x => (x.status === 'active' || x.status === 'trial') && x.nextBill).length;
-    body = `<h2>Bill reminders</h2><p class="muted">A web app cannot send alerts while it is closed, so this puts your ${plural(n, 'bill')} into your phone's Calendar as repeating events. Calendar then alerts you at 9 AM the day before each bill and again on the day, whether Duewise is open or not.</p>
-<p class="muted">Tap the button, then choose Add All when Calendar asks. If prices or dates change later, do it again and the events are updated.</p>${err}
-<button class="btn" data-act="calendar">Add reminders to Calendar</button>${navigator.canShare ? `<button class="btn ghost" data-act="calendar" data-id="share">Nothing happened? Share the file instead</button>` : ''}<button class="btn ghost" data-act="close">Not now</button>`; }
   else if (sh.type === 'name') body = `<form data-form="name"><h2>Your username</h2><p class="muted">Shown in the menu and on the lock screen.</p><label class="field">Username<input name="name" required maxlength="40" value="${esc(st().profile.name || '')}" placeholder="${esc(st().profile.email || '')}" autocomplete="nickname"></label><button class="btn" type="submit">Save</button></form>`;
   else if (sh.type === 'setlock') body = `<form data-form="setlock"><h2>Lock Duewise on this device</h2><p class="muted">Choose a passcode. ${ui.bio ? 'Face ID is offered next, and the passcode is its backup.' : 'It is asked each time the app opens. Face ID works from the Home Screen icon.'}</p><label class="field">Passcode (6 to 8 digits)<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{6,8}" required autocomplete="new-password"></label>${err}<button class="btn" type="submit">Save</button><button class="btn ghost" type="button" data-act="close">Not now</button></form>`;
   else if (sh.type === 'signout') body = `<h2>Log out?</h2><p class="muted">This removes Duewise data and the passcode from this device. Your data stays in your Google Drive and comes back when you sign in again.${st().updatedAt > st().syncedAt ? ' <b class="soon">You have changes that are not synced yet. Tap Sync now first or they are lost.</b>' : ''}</p><button class="btn danger ghost" data-act="erase">Log out</button><button class="btn ghost" data-act="close">Cancel</button>`;
@@ -520,12 +515,6 @@ const actions = {
   spcard(el) { ui.openCardSp = ui.openCardSp === el.dataset.id ? '' : el.dataset.id; ui.openShop = ''; render(); },
   spshop(el) { ui.openShop = ui.openShop === el.dataset.id ? '' : el.dataset.id; render(); },
   menu() { ui.menu = !ui.menu; render(); },
-  async calendar(el) {
-    if (framed) return toast(FRAMED);
-    const file = new File([D.billsIcs(st().subs)], 'duewise-bills.ics', { type: 'text/calendar' });
-    if (el.dataset.id === 'share') { try { if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: 'Duewise bills' }); else toast('Sharing a file is not available here.'); } catch (e) {} return; }
-    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-  },
   logout() { S.state.loggedOut = true; S.save(false); ui.locked = true; ui.menu = false; ui.sheet = null; ui.pinMode = false; ui.err = ''; location.hash = '#/'; render(); },
   hideMerchant(el) { S.hideMerchant(el.dataset.id); ui.sheet = null; toast('Hidden from spending.'); render(); },
   month(el) { ui.month = Math.max(0, Math.min(11, ui.month + +el.dataset.d)); render(); },
