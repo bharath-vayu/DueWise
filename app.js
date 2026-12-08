@@ -272,7 +272,7 @@ function settings() {
   const s = st().settings, { T, limit, pct, ring } = limitLook(), on = v => `aria-checked="${v ? 'true' : 'false'}"`;
   return `<div class="screen"><div class="plain-top"><a class="back" href="#/">&larr; Home</a><h1 class="h1">Settings</h1><p class="sub">Monthly limit: the most you want to spend on subscriptions. The home circle changes color as you get close.</p></div>
 <div class="pad" style="gap:12px">
-<div class="kv"><div><span class="k2"><button class="link" data-act="sheet" data-sheet="name" style="padding:0;min-height:0;text-align:left">${esc(st().profile.name || 'Add a username')}</button><small>${st().profile.google ? esc(st().profile.email) : 'Account on this device only'}</small></span><button class="btn ghost small" data-act="sheet" data-sheet="${st().profile.google ? 'signout' : 'erase'}">Log out</button></div>
+<div class="kv"><div><span class="k2"><button class="link" data-act="sheet" data-sheet="name" style="padding:0;min-height:0;text-align:left">${esc(st().profile.name || 'Add a username')}</button><small>${st().profile.google ? esc(st().profile.email) : 'Account on this device only'}</small></span>${logoutBtn('btn ghost small')}</div>
 ${st().profile.google ? `<div><span class="k2"><span>Saved to your Google Drive</span><small>${st().updatedAt > st().syncedAt ? 'Changes on this device are waiting to sync' : st().syncedAt ? 'Last sync ' + new Date(st().syncedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Not synced yet'}</small></span><button class="btn ghost small" data-act="google">Sync now</button></div>`
     : GOOGLE_CLIENT_ID ? `<div><span class="k2"><span>Google account</span><small>Sign in to back up your data and use it on other devices</small></span><button class="btn ghost small" data-act="google">Sign in</button></div>` : ''}</div>
 <div class="limit"><div class="limit-row"><button class="round" data-act="limit" data-d="-10" aria-label="Lower the limit by 10 dollars">&minus;</button>
@@ -290,7 +290,7 @@ ${st().profile.google ? `<div><span class="k2"><span>Saved to your Google Drive<
 ${ui.bio && st().lock.on && !st().lock.credId ? `<div><span class="k2"><span>Face ID is not set up on this device</span><small>Right now it asks for your passcode</small></span><button class="btn ghost small" data-act="faceOn">Set up</button></div>` : ''}
 ${st().lock.on ? `<div><span class="k2"><span>Ask again after</span><small>How long the app can be closed before it locks</small></span><button class="btn ghost small" data-act="lockAfter">${GRACE[s.lockAfter] || GRACE[0]}</button></div>` : ''}
 <div><span>Passcode</span><button class="btn ghost small" data-act="sheet" data-sheet="pin">${st().lock.pinHash ? 'Change' : 'Set'}</button></div>
-${st().profile.google ? `<div><span class="k2"><span>Sync when the app opens</span><small>A quick check with Google in the background</small></span><button class="switch" role="switch" ${on(s.autoSync !== false)} data-act="flag" data-id="autoSync" aria-label="Sync when the app opens"></button></div>` : ''}
+${st().profile.google ? `<div><span class="k2"><span>Sync when the app opens</span><small>Off by default. It briefly leaves the app to check with Google, which shows as a flicker</small></span><button class="switch" role="switch" ${on(!!s.syncOnOpen)} data-act="flag" data-id="syncOnOpen" aria-label="Sync when the app opens"></button></div>` : ''}
 <div><span>Alert me at 70%</span><button class="switch" role="switch" ${on(s.alert70)} data-act="flag" data-id="alert70" aria-label="Alert me at 70 percent"></button></div>
 <div><span>Alert me when I go over</span><button class="switch" role="switch" ${on(s.alertOver)} data-act="flag" data-id="alertOver" aria-label="Alert me when I go over"></button></div>
 </div>
@@ -325,14 +325,17 @@ ${ui.err ? `<span class="err" role="alert">${esc(ui.err)}</span>` : ''}
 <p style="text-align:center;font-size:17px;line-height:1.45;margin-bottom:8px">Find every subscription across your email and cards, and see what you pay each month.</p>
 <p class="sub" style="text-align:center;margin-bottom:20px">${installed ? 'After the first sign-in, you unlock with Face ID.' : 'Face ID unlock works once the app is on your Home Screen. In the browser it uses your passcode.'}</p>
 ${ui.err ? `<span class="err" role="alert" style="text-align:center;margin-bottom:10px">${esc(ui.err)}</span>` : ''}${IOS_HINT}
-<div class="stack">${GOOGLE_CLIENT_ID && !framed ? `<button class="btn" data-act="google">${GLOGO}Sign in with Google</button><p class="sub" style="text-align:center;margin:-4px 0 2px">New or returning, same button. It creates your account the first time and brings your data back after that.</p><button class="btn ghost" data-act="create">Create an account on this device only</button>` : `<button class="btn" data-act="create">Create account</button>`}<label class="btn ghost" style="cursor:pointer">Restore from a backup file<input type="file" accept=".json,application/json" data-change="restore" hidden></label></div></div>`;
+<div class="stack">${GOOGLE_CLIENT_ID && !framed ? `<button class="btn" data-act="google">${GLOGO}Sign in with Google</button><p class="sub" style="text-align:center;margin:-4px 0 2px">New or returning, same button. It creates your account the first time and brings your data back after that.</p><button class="btn ghost" data-act="create">Create an account on this device only</button>` : `<button class="btn" data-act="create">Create account</button>`}<label class="link" style="cursor:pointer;text-align:center;display:flex;align-items:center;justify-content:center">Moving from another device? Load its backup file<input type="file" accept=".json,application/json" data-change="restore" hidden></label></div></div>`;
 }
 function lockScreen() {
-  const face = ui.bio && st().lock.credId && !ui.pinMode;
+  const out = !!st().loggedOut, face = !out && ui.bio && st().lock.credId && !ui.pinMode, err = ui.err ? `<span class="err" role="alert" style="text-align:center">${esc(ui.err)}</span>` : '';
+  if (out) return `<div class="gate"><span class="brand">DUEWISE</span><div class="gate-mid"><span class="lock-ic">${svg('lock', 56, 1.8)}</span><h1 class="h1" style="font-size:28px">Sign in</h1><p class="sub" style="max-width:280px;font-size:15px">Enter the username and passcode of the account on this device.</p></div>
+<form class="stack" data-form="unlock"><label class="field">Username<input name="user" required maxlength="40" autocomplete="username" autocapitalize="none" autofocus></label><label class="field">Passcode<input name="pin" type="password" inputmode="numeric" autocomplete="current-password" required></label>${err}
+<button class="btn" type="submit">Sign in</button><button class="link" type="button" data-act="sheet" data-sheet="erase">Forgot it? Erase this account</button></form></div>`;
   return `<div class="gate"${face ? ' data-act="face"' : ''}><span class="brand">DUEWISE</span><div class="gate-mid"><span class="lock-ic">${svg('lock', 56, 1.8)}</span>
 <h1 class="h1" style="font-size:28px">Welcome back${st().profile.name ? ', ' + esc(st().profile.name) : ''}</h1><p class="sub" style="max-width:280px;font-size:15px">${face ? 'Tap anywhere to unlock with Face ID.' : "Your subscriptions stay locked until it's you."}</p></div>
-${face ? `<div class="stack">${ui.err ? `<span class="err" role="alert" style="text-align:center">${esc(ui.err)}</span>` : ''}<button class="btn" data-act="face">Unlock with Face ID</button><button class="btn ghost" data-act="pinMode">Use passcode instead</button></div>`
-    : `<form class="stack" data-form="unlock"><label class="field">Passcode<input name="pin" type="password" inputmode="numeric" autocomplete="current-password" required autofocus></label>${ui.err ? `<span class="err" role="alert">${esc(ui.err)}</span>` : ''}
+${face ? `<div class="stack">${err}<button class="btn" data-act="face">Unlock with Face ID</button><button class="btn ghost" data-act="pinMode">Use passcode instead</button></div>`
+    : `<form class="stack" data-form="unlock"><label class="field">Passcode<input name="pin" type="password" inputmode="numeric" autocomplete="current-password" required autofocus></label>${err}
 <button class="btn" type="submit">Unlock</button>${ui.bio && st().lock.credId ? `<button class="btn ghost" type="button" data-act="face">Use Face ID</button>` : ''}<button class="link" type="button" data-act="sheet" data-sheet="erase">Forgot the passcode?</button></form>`}</div>`;
 }
 
@@ -386,6 +389,9 @@ ${err}<button class="btn" type="submit">Save and connect Gmail</button></form>`;
 }
 
 // ---------- frame ----------
+// Log out: a Google account is cleared from the device (its data is in Drive). A device account is kept and locked, and signing in again
+// takes its username and passcode. A device account with no passcode can only be erased.
+const logoutBtn = (cls, style = '') => { const p = st().profile, act = p.google ? 'data-act="sheet" data-sheet="signout"' : st().lock.pinHash ? 'data-act="logout"' : 'data-act="sheet" data-sheet="erase"'; return `<button class="${cls}" ${act}${style ? ` style="${style}"` : ''}>Log out</button>`; };
 // The menu behind the three lines: who is signed in, offers, settings.
 function drawer() {
   if (!ui.menu) return ''; const p = st().profile, n = S.activeOffers().length, shown = p.name || p.email || 'Your account';
@@ -394,7 +400,7 @@ function drawer() {
 <button class="link" data-act="sheet" data-sheet="name" style="align-self:flex-start">Change username</button>
 <nav><a href="#/offers">${svg('offers')}<span>Offers</span>${n ? `<b class="count">${n}</b>` : ''}</a><a href="#/accounts">${svg('accounts')}<span>Accounts and inboxes</span></a><a href="#/settings">${svg('settings')}<span>Settings</span></a>
 ${p.google ? `<button data-act="google">${svg('upcoming')}<span>Sync now</span></button>` : ''}<button data-act="theme">${svg('theme')}<span>${st().settings.theme === 'light' ? 'Dark mode' : 'Light mode'}</span></button></nav>
-<button class="btn ghost danger" data-act="sheet" data-sheet="${p.google ? 'signout' : 'erase'}" style="margin-top:auto">Log out</button></aside></div>`;
+${logoutBtn('btn ghost danger', 'margin-top:auto')}</aside></div>`;
 }
 function navBar(name) {
   const it = (k, href, label, extra = '') => `<a href="${href}" class="${name === k ? 'on' : ''}${extra}" aria-label="${label}"${name === k ? ' aria-current="page"' : ''}>${svg(k)}<span class="nl">${label.split(' ')[0]}</span>${k === 'offers' && S.activeOffers().length ? '<i class="badge"></i>' : ''}</a>`;   // on a phone Offers is reached from the home screen
@@ -428,7 +434,7 @@ const away = () => { try { return Date.now() - (+localStorage.getItem('subs.seen
 // The only time a load skips the lock: coming straight back from Google sign-in that was started while unlocked.
 const returning = () => { try { const at = +sessionStorage.getItem('subs.unlock') || 0; sessionStorage.removeItem('subs.unlock'); return Date.now() - at < 600000; } catch (e) { return false; } };
 const stamp = () => { try { sessionStorage.setItem('subs.unlock', String(Date.now())); } catch (e) {} };
-function unlocked() { ui.locked = false; ui.pinMode = false; ui.err = ''; if (st().lock.fails) { st().lock.fails = 0; st().lock.until = 0; S.save(false); } seen(); render(); afterUnlock(); }
+function unlocked() { ui.locked = false; ui.pinMode = false; ui.err = ''; if (st().lock.fails || st().loggedOut) { st().lock.fails = 0; st().lock.until = 0; S.state.loggedOut = false; S.save(false); } seen(); render(); afterUnlock(); }
 async function tryFace(quiet) { const ok = await L.verify(st().lock.credId); if (ok) unlocked(); else if (!quiet) { ui.err = 'Face ID did not go through. Try again or use your passcode.'; render(); } }
 function afterUnlock() {
   if (pendingAuth) { const a = pendingAuth; pendingAuth = null; if (a.purpose === 'gmail') runScan(a.token); else runSignIn(a.token, a.quiet, a.mail); }
@@ -442,7 +448,7 @@ function afterUnlock() {
 // At most once every 6 hours, or every 10 minutes while this device holds changes that are not saved yet. If Google wants the person
 // to do something, it fails quietly and the Sync now button is still there.
 function autoSync() {
-  const p = st().profile; if (!GOOGLE_CLIENT_ID || framed || !p || !p.google || st().settings.autoSync === false || !navigator.onLine) return;
+  const p = st().profile; if (!GOOGLE_CLIENT_ID || framed || !p || !p.google || !st().settings.syncOnOpen || !navigator.onLine) return;
   let last = 0; try { last = +localStorage.getItem('subs.autosync') || 0; } catch (e) { return; }
   if (Date.now() - last < (st().updatedAt > st().syncedAt ? 10 : 360) * 60000) return;
   try { localStorage.setItem('subs.autosync', String(Date.now())); } catch (e) { return; }
@@ -508,6 +514,7 @@ const actions = {
   spcard(el) { ui.openCardSp = ui.openCardSp === el.dataset.id ? '' : el.dataset.id; ui.openShop = ''; render(); },
   spshop(el) { ui.openShop = ui.openShop === el.dataset.id ? '' : el.dataset.id; render(); },
   menu() { ui.menu = !ui.menu; render(); },
+  logout() { S.state.loggedOut = true; S.save(false); ui.locked = true; ui.menu = false; ui.sheet = null; ui.pinMode = false; ui.err = ''; location.hash = '#/'; render(); },
   hideMerchant(el) { S.hideMerchant(el.dataset.id); ui.sheet = null; toast('Hidden from spending.'); render(); },
   month(el) { ui.month = Math.max(0, Math.min(11, ui.month + +el.dataset.d)); render(); },
   limit(el) { st().settings.limit = Math.max(0, st().settings.limit + +el.dataset.d); S.save(); render(); },
@@ -547,9 +554,10 @@ const forms = {
   async unlock(fd) {
     const lk = st().lock, wait = (lk.until || 0) - Date.now();
     if (wait > 0) { ui.err = 'Too many tries. Wait ' + (wait > 90000 ? Math.ceil(wait / 60000) + ' minutes.' : Math.ceil(wait / 1000) + ' seconds.'); return render(); }
-    if (await L.checkPin(String(fd.get('pin')), lk)) return unlocked();
+    const userOk = !st().loggedOut || String(fd.get('user') || '').trim().toLowerCase() === String(st().profile.name || '').trim().toLowerCase();
+    if (await L.checkPin(String(fd.get('pin')), lk) && userOk) return unlocked();
     lk.fails = (lk.fails || 0) + 1; if (lk.fails >= 5) lk.until = Date.now() + Math.min(30000 * Math.pow(2, lk.fails - 5), 3600000);   // 30s, 1m, 2m ... up to an hour
-    S.save(false); ui.err = lk.fails >= 5 ? 'Wrong passcode. Too many tries, wait before the next one.' : 'Wrong passcode.'; render();
+    S.save(false); const what = st().loggedOut ? 'Wrong username or passcode.' : 'Wrong passcode.'; ui.err = lk.fails >= 5 ? what + ' Too many tries, wait before the next one.' : what; render();
   },
   section(fd) { const g = S.spending('0000-00-00', '9999-99-99').groups.find(x => x.name === ui.sheet.id), name = String(fd.get('name')).trim(); if (g && name) { S.setSection(g.keys, name, g.name); ui.openSection = name; } ui.sheet = null; render(); },
   merchant(fd) { const name = String(fd.get('name')).trim(); if (name) { S.setSection([ui.sheet.id], name); ui.openSection = name; } ui.sheet = null; render(); },
@@ -627,10 +635,10 @@ let lastDay = S.today();
 S.load();
 const auth = G.finishAuth();
 if (auth && auth.token) pendingAuth = auth;
-ui.locked = !!(st().profile && st().lock.on && !(auth && returning()) && !(st().settings.lockAfter > 0 && away() < st().settings.lockAfter * 60000));
+ui.locked = !!(st().profile && (st().loggedOut || (st().lock.on && !(auth && returning()) && !(st().settings.lockAfter > 0 && away() < st().settings.lockAfter * 60000))));
 render();
 if (auth && auth.error) toast(auth.error);
-if (ui.locked && ui.bio && st().lock.credId) tryFace(true);
+if (ui.locked && ui.bio && st().lock.credId && !st().loggedOut) tryFace(true);
 else if (st().profile && !ui.locked) afterUnlock();
 else if (!st().profile && pendingAuth && pendingAuth.purpose === 'signin') { const a = pendingAuth; pendingAuth = null; runSignIn(a.token, a.quiet, a.mail); }
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});

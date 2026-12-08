@@ -12,6 +12,11 @@ const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, de
 // In a plain browser tab Face ID must not be offered; the lock is the passcode.
 { const tab = await ctx.newPage(); await tab.route(/fonts\.|google\.com|er-api/, r => r.abort()); await tab.goto(URL0); await tab.click('[data-act=create]'); await tab.fill('[name=name]', 'Tab'); await tab.fill('[name=pin]', '123456'); await tab.fill('[name=pin2]', '123456'); await tab.click('button[type=submit]');
   await tab.waitForSelector('.empty'); assert.equal(await tab.locator('.sheet').count(), 0, 'no Face ID offer in a browser tab'); await tab.evaluate(() => { location.hash = '#/settings'; }); await tab.waitForSelector('.limit'); assert.match(await tab.locator('.main').innerText(), /Passcode when opening/); assert.match(await tab.locator('.main').innerText(), /Account on this device only[\s\S]*Log out/);
+  // log out of a device account, then sign in again with its username and passcode
+  await tab.click('.main [data-act=logout]'); await tab.waitForSelector('form[data-form=unlock] [name=user]'); assert.match(await tab.locator('.gate').innerText(), /Sign in[\s\S]*Username[\s\S]*Passcode/);
+  await tab.reload(); await tab.waitForSelector('form[data-form=unlock] [name=user]');   // still signed out after closing and reopening
+  await tab.fill('[name=user]', 'someone'); await tab.fill('[name=pin]', '123456'); await tab.click('button[type=submit]'); await tab.waitForSelector('.err'); assert.match(await tab.locator('.err').innerText(), /Wrong username or passcode/);
+  await tab.fill('[name=user]', 'tab'); await tab.fill('[name=pin]', '123456'); await tab.click('button[type=submit]'); await tab.waitForSelector('.empty'); assert.equal(await tab.evaluate(() => JSON.parse(localStorage.getItem('subs.v1')).loggedOut), false);
   await tab.reload(); await tab.waitForSelector('form[data-form=unlock]'); assert.equal(await tab.locator('[data-act=face]').count(), 0); await tab.evaluate(() => localStorage.clear()); await tab.close(); console.log('ok  browser tab: passcode only, no Face ID'); }
 await ctx.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));   // from here on, behave like the Home Screen app
 const page = await ctx.newPage();

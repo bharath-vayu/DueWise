@@ -5,7 +5,7 @@ import * as D from './detect.js';
 const KEY = 'subs.v1';
 const blank = () => ({
   v: 2, profile: null, lock: { on: false, credId: '', pinHash: '', pinSalt: '' },
-  settings: { theme: 'dark', limit: 300, alert70: true, alertOver: true, lockAfter: 0, autoSync: true, rate: 90, rateDate: '', rateAuto: true, clientId: '' },
+  settings: { theme: 'dark', limit: 300, alert70: true, alertOver: true, lockAfter: 0, syncOnOpen: false, rate: 90, rateDate: '', rateAuto: true, clientId: '' },
   subs: [], offers: [], ledger: [], ignored: [], emails: [], cards: [], merchants: {}, sectionNames: {}, hidden: [], lastData: '', updatedAt: 0, syncedAt: 0, driveId: ''
 });
 
@@ -142,7 +142,7 @@ export function importBackup(text) {
 // ---------- Google Drive copy ----------
 // What goes to the person's Drive: everything except this device's lock and any sample data.
 export function syncData() {
-  const c = JSON.parse(JSON.stringify(state)); delete c.lock; delete c.driveId; delete c.syncedAt;
+  const c = JSON.parse(JSON.stringify(state)); delete c.lock; delete c.driveId; delete c.syncedAt; delete c.loggedOut;
   c.subs = c.subs.filter(s => !s.sample); c.offers = c.offers.filter(o => !o.sample); c.cards = c.cards.filter(x => !x.sample);
   return c;
 }
@@ -151,7 +151,7 @@ export function applyRemote(remote) {
   const mine = state.subs.filter(s => !s.sample), changed = state.updatedAt > state.syncedAt && (mine.length || state.ignored.length);
   if (!remote) return true;
   remote = migrate({ ...remote, v: remote.v || 1 });
-  const keep = { lock: state.lock, profile: state.profile, driveId: state.driveId, sample: { subs: state.subs.filter(s => s.sample), offers: state.offers.filter(o => o.sample), cards: state.cards.filter(c => c.sample) } };
+  const keep = { lock: state.lock, profile: state.profile, driveId: state.driveId, loggedOut: state.loggedOut, sample: { subs: state.subs.filter(s => s.sample), offers: state.offers.filter(o => o.sample), cards: state.cards.filter(c => c.sample) } };
   const b = blank(), r = { ...b, ...remote, settings: { ...b.settings, ...remote.settings } };
   if (changed) {   // both sides have something: join them, this device wins where they disagree
     const by = (list, key) => new Map(list.map(x => [x[key], x]));
@@ -161,7 +161,7 @@ export function applyRemote(remote) {
     r.cards = join(r.cards, state.cards.filter(c => !c.sample), 'label'); r.emails = join(r.emails, state.emails, 'email'); r.offers = join(r.offers, state.offers.filter(o => !o.sample), 'id');
     r.ledger = state.ledger; r.merchants = { ...r.merchants, ...state.merchants }; r.sectionNames = { ...r.sectionNames, ...state.sectionNames }; r.hidden = [...new Set([...r.hidden, ...state.hidden])]; r.settings = { ...r.settings, ...state.settings }; r.lastData = state.lastData > r.lastData ? state.lastData : r.lastData;
   }
-  state = { ...r, lock: keep.lock, profile: keep.profile, driveId: keep.driveId, subs: [...r.subs, ...keep.sample.subs], offers: [...r.offers, ...keep.sample.offers], cards: [...r.cards, ...keep.sample.cards] };
+  state = { ...r, lock: keep.lock, profile: keep.profile, driveId: keep.driveId, loggedOut: keep.loggedOut, subs: [...r.subs, ...keep.sample.subs], offers: [...r.offers, ...keep.sample.offers], cards: [...r.cards, ...keep.sample.cards] };
   D.refresh(state.subs, today(), state.lastData || '1970-01-01');
   return !!changed;
 }
