@@ -1,0 +1,216 @@
+// Subscription detection: statement parsing, recurring-charge detection, email receipt parsing, merging.
+// Pure functions, no DOM, so the same code runs in the page and in the node tests.
+import { findByText, findByName, findBySender } from './catalog.js';
+
+const pad = n => String(n).padStart(2, '0');
+export const iso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+export const fromIso = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+export const addDays = (s, n) => { const d = fromIso(s); d.setDate(d.getDate() + n); return iso(d); };
+export const diffDays = (a, b) => Math.round((fromIso(b) - fromIso(a)) / 86400000);
+export function addMonths(s, n) {
+  const d = fromIso(s), day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n);
+  d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return iso(d);
+}
+
+export const CYCLES = { weekly: { days: 7, perMonth: 52 / 12, label: 'week' }, monthly: { months: 1, perMonth: 1, label: 'month' }, quarterly: { months: 3, perMonth: 1 / 3, label: 'quarter' }, yearly: { months: 12, perMonth: 1 / 12, label: 'year' } };
+export const stepCycle = (s, cycle, k = 1) => CYCLES[cycle].days ? addDays(s, CYCLES[cycle].days * k) : addMonths(s, CYCLES[cycle].months * k);
+export function nextBillAfter(last, cycle, today) { let n = stepCycle(last, cycle); let guard = 0; while (n < today && guard++ < 600) n = stepCycle(n, cycle); return n; }
+export const monthlyAmount = s => (s.status === 'trial' || s.status === 'cancelled') ? 0 : s.price * CYCLES[s.cycle].perMonth;
+
+// ---------- CSV ----------
+export function parseCSV(text) {
+  text = text.replace(/^﻿/, '');
+  const first = text.split(/\r?\n/).find(l => l.trim()) || '';
+  const delim = [',', ';', '\t', '|'].map(c => [c, first.split(c).length]).sort((a, b) => b[1] - a[1])[0][0];
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; continue; }
+    if (ch === '"') q = true;
+    else if (ch === delim) { row.push(cell); cell = ''; }
+    else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (ch !== '\r') cell += ch;
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(c => c.trim() !== ''));
+}
+
+const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+const fixYear = y => y < 100 ? 2000 + y : y;
+const valid = (y, m, d) => (y > 1990 && y < 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) ? y + '-' + pad(m) + '-' + pad(d) : null;
+export function parseDate(str, dmy) {
+  const s = String(str || '').trim(); let m;
+  if ((m = s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/))) return valid(+m[1], +m[2], +m[3]);
+  if ((m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/))) return dmy ? valid(fixYear(+m[3]), +m[2], +m[1]) : valid(fixYear(+m[3]), +m[1], +m[2]);
+  if ((m = s.match(/^(\d{1,2})[\s\-\/]([A-Za-z]{3})[A-Za-z]*[\s\-\/,]+(\d{2,4})/)) && MONTHS[m[2].toLowerCase()]) return valid(fixYear(+m[3]), MONTHS[m[2].toLowerCase()], +m[1]);
+  if ((m = s.match(/^([A-Za-z]{3})[A-Za-z]*\.?\s+(\d{1,2}),?\s+(\d{4})/)) && MONTHS[m[1].toLowerCase()]) return valid(+m[3], MONTHS[m[1].toLowerCase()], +m[2]);
+  return null;
+}
+export function parseAmount(str) {
+  let s = String(str == null ? '' : str).trim(); if (!s) return NaN;
+  const neg = /^\(.*\)$/.test(s) || /^-/.test(s) || /-$/.test(s) || /\bDR\b/i.test(s);
+  s = s.replace(/[^0-9.,]/g, ''); if (!s) return NaN;
+  if (/,\d{1,2}$/.test(s) && !/\.\d/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); else s = s.replace(/,/g, '');
+  const v = parseFloat(s); return neg ? -v : v;
+}
+
+const H = { date: /^(transaction |trans\.? |txn |posting |posted |post |value )?date$|^date/, desc: /desc|narration|merchant|details|particular|payee|^name$|memo|remarks/, amount: /^amount|amount$|^amt/, debit: /debit|withdrawal|^dr\b|paid out|money out/, credit: /credit|deposit|^cr\b|paid in|money in/ };
+// Turn a statement CSV into charges: [{date, desc, amount}] with amount positive for money spent.
+export function statementToTxns(text, currency) {
+  const rows = parseCSV(text); let hi = -1, col = {};
+  for (let i = 0; i < Math.min(rows.length, 25); i++) {
+    const c = {}; rows[i].forEach((h, k) => { const t = h.trim().toLowerCase(); for (const key in H) if (c[key] == null && H[key].test(t)) { c[key] = k; break; } });
+    if (c.date != null && c.desc != null && (c.amount != null || c.debit != null)) { hi = i; col = c; break; }
+  }
+  if (hi < 0) return { txns: [], error: 'Could not find the date, description and amount columns in this file.' };
+  const body = rows.slice(hi + 1);
+  let dmy = currency === 'INR';
+  for (const r of body) { const m = String(r[col.date] || '').trim().match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.]\d{2,4}/); if (!m) continue; if (+m[1] > 12) { dmy = true; break; } if (+m[2] > 12) { dmy = false; break; } }
+  const raw = [];
+  for (const r of body) {
+    const date = parseDate(r[col.date], dmy), desc = String(r[col.desc] || '').replace(/\s+/g, ' ').trim(); if (!date || !desc) continue;
+    if (col.debit != null) { const v = Math.abs(parseAmount(r[col.debit])); if (v > 0) raw.push({ date, desc, amount: v }); continue; }
+    const v = parseAmount(r[col.amount]); if (!isNaN(v) && v !== 0) raw.push({ date, desc, v });
+  }
+  if (col.debit != null) return { txns: raw };
+  const negs = raw.filter(t => t.v < 0).length, chargesNeg = negs >= raw.length - negs;
+  return { txns: raw.filter(t => chargesNeg ? t.v < 0 : t.v > 0).map(t => ({ date: t.date, desc: t.desc, amount: Math.abs(t.v) })) };
+}
+
+// ---------- merchants ----------
+export function merchantKey(desc) {
+  let s = ' ' + String(desc).toUpperCase() + ' ';
+  s = s.replace(/\b(POS|DEBIT CARD|CHECKCARD|CHECK CARD|PURCHASE|RECURRING|AUTOPAY|PAYMENT TO|ONLINE|ACH|WWW|HTTPS?|COM|INC|LLC|LTD|PVT|CARD \d+)\b/g, ' ').replace(/\b(SQ|TST|PP|PAYPAL|IN)\s*\*/g, ' ').replace(/UPI[\/\-]\S*/g, ' ');
+  s = s.replace(/[^A-Z&+' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return s.split(' ').filter(w => w.length > 1).slice(0, 3).join(' ');
+}
+const pretty = k => k.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase());
+
+// ---------- recurring detection ----------
+const WINDOWS = [['weekly', 5, 9], ['monthly', 26, 35], ['quarterly', 84, 97], ['yearly', 350, 381]];
+const median = a => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+// Decide if a merchant's charges repeat on a cycle. Returns { cycle } or null.
+export function classify(items, known) {
+  if (items.length < 2) return null;
+  const tail = items.slice(-8), gaps = []; for (let i = 1; i < tail.length; i++) gaps.push(diffDays(tail[i - 1].date, tail[i].date));
+  const m = median(gaps), win = WINDOWS.find(w => m >= w[1] && m <= w[2]); if (!win) return null;
+  const inWin = gaps.filter(g => g >= win[1] && g <= win[2]).length / gaps.length; if (inWin < 0.6) return null;
+  if (known) return { cycle: win[0] };
+  // An unknown merchant only counts when the price barely moves: a subscription has a price, a grocery run does not.
+  const amts = tail.map(t => t.amount), mid = median(amts), steady = amts.filter(a => Math.abs(a - mid) <= mid * 0.12).length / amts.length;
+  if (steady < 0.75) return null;
+  const same = amts.every(a => Math.abs(a - amts[0]) < 0.01);
+  if (win[0] === 'yearly') return items.length >= 2 ? { cycle: 'yearly' } : null;
+  return (items.length >= 3 || same) ? { cycle: win[0] } : null;
+}
+
+// Build subscriptions from keyed charges: [{key, svc, name, date, amount, currency, src, card}]
+export function buildSubs(items, today) {
+  const groups = new Map();
+  for (const it of items) { if (!it.key) continue; let g = groups.get(it.key); if (!g) groups.set(it.key, g = { key: it.key, svc: it.svc, name: it.name, list: [] }); g.list.push(it); }
+  const subs = [];
+  for (const g of groups.values()) {
+    const list = dedupe(g.list.sort((a, b) => a.date < b.date ? -1 : 1)), last = list[list.length - 1];
+    if (diffDays(last.date, today) > 420) continue;
+    let c = classify(list, !!g.svc && !g.svc.loose), conf = 'sure';
+    if (!c) { if (g.svc && !g.svc.loose && diffDays(last.date, today) <= 45) { c = { cycle: 'monthly' }; conf = 'likely'; } else continue; }
+    const cyc = CYCLES[c.cycle], span = cyc.days || cyc.months * 30.5, stale = diffDays(last.date, today) > span * 1.6 + 5;
+    subs.push({ id: g.key, serviceId: g.svc ? g.svc.id : null, name: g.name, price: last.amount, currency: last.currency, cycle: c.cycle, since: list[0].date, payments: list.map(p => ({ d: p.date, a: p.amount, src: p.src })), nextBill: nextBillAfter(last.date, c.cycle, today), status: stale ? 'cancelled' : 'active', conf, card: last.card || list.map(p => p.card).filter(Boolean).pop() || '', sources: [...new Set(list.map(p => p.srcLabel).filter(Boolean))] });
+  }
+  return subs;
+}
+function dedupe(list) { const out = []; for (const p of list) { const q = out[out.length - 1]; if (q && Math.abs(q.amount - p.amount) < 0.01 && diffDays(q.date, p.date) <= 3) { if (p.src === 'card' && q.src !== 'card') { out[out.length - 1] = { ...p, srcLabel: q.srcLabel || p.srcLabel }; } continue; } out.push(p); } return out; }
+
+export function txnsToItems(txns, { currency, card }) {
+  return txns.map(t => { const svc = findByText(t.desc), mk = merchantKey(t.desc); return { key: svc ? svc.id : (mk ? 'm:' + mk : ''), svc, name: svc ? svc.name : pretty(mk), date: t.date, amount: t.amount, currency, src: 'card', srcLabel: card, card }; });
+}
+
+// ---------- email ----------
+const USD_RE = /(?:US\$|\$|USD\s?)\s?(\d{1,5}(?:,\d{3})*(?:\.\d{2})?)/, INR_RE = /(?:₹|\bRs\.?|\bINR)\s?(\d{1,7}(?:,\d{2,3})*(?:\.\d{1,2})?)/i;
+export function findMoney(text) {
+  const u = text.match(USD_RE), r = text.match(INR_RE);
+  if (r && (!u || r.index < u.index)) return { amount: parseFloat(r[1].replace(/,/g, '')), currency: 'INR' };
+  if (u) return { amount: parseFloat(u[1].replace(/,/g, '')), currency: 'USD' };
+  return null;
+}
+// In a full email body, take the amount that sits next to "total" or "charged", not the first number on the page.
+export function findTotal(body) {
+  const m = body.match(/(?:grand total|order total|total|amount (?:paid|charged|due|billed)|you paid|you were charged|charged|payment of|billed)[^$₹\d]{0,40}((?:US\$|\$|USD\s?|₹|Rs\.?\s?|INR\s?)\s?\d[\d,]*(?:\.\d{1,2})?)/i);
+  return m ? findMoney(m[1]) : null;
+}
+const RX = {
+  cancel: /(subscription|membership|plan|account)[^.]{0,40}(cancel+ed|has ended|been cancel)|cancel+ation (is )?(confirm|complete|request)|sorry to see you go|you.ve cancel+ed/i,
+  trial: /free trial|trial (ends|is ending|will end|expires|period)/i,
+  price: /price (change|increase|update|is changing|will (change|increase))|new price|updating (our|your) (price|plan)/i,
+  receipt: /receipt|invoice|payment|charged|billed|renew|thank you for (your )?(order|purchase|subscri)|order confirm|subscription|membership|statement/i,
+  offer: /\d{1,2}\s?% off|save (\$|₹|rs)|special offer|limited[- ]time|exclusive (offer|deal)|discount|come back|months? (for|at) (\$|₹|rs)|free for \d|half price|offer ends/i
+};
+export function senderOf(from) { const m = String(from || '').match(/<?([^<>\s@]+)@([^<>\s]+)>?\s*$/); const name = String(from || '').replace(/<.*$/, '').replace(/"/g, '').trim(); return { domain: m ? m[2].toLowerCase() : '', name }; }
+const rootDomain = d => d.split('.').slice(-2).join('.');
+
+// messages: [{from, subject, snippet, date (ISO day), account}] -> { items, events, offers }
+export function readEmails(messages) {
+  const items = [], events = [], offers = [];
+  for (const m of messages) {
+    const { domain, name } = senderOf(m.from), text = (m.subject || '') + ' . ' + (m.snippet || '');
+    const svc = findBySender(domain) || findByName(m.subject) || findByText(m.subject);
+    const key = svc ? svc.id : (domain ? 'e:' + rootDomain(domain) : ''); if (!key) continue;
+    const label = svc ? svc.name : (name || rootDomain(domain));
+    if (RX.cancel.test(text)) { events.push({ type: 'cancel', key, date: m.date }); continue; }
+    if (RX.price.test(text)) events.push({ type: 'price', key, date: m.date, text: m.subject });
+    const isOffer = RX.offer.test(text), money = findMoney(text) || (m.body && !isOffer ? findTotal(m.body) : null), isReceipt = money && RX.receipt.test(text) && !isOffer;
+    if (RX.trial.test(text) && !isReceipt) events.push({ type: 'trial', key, date: m.date, name: label, svc, money });
+    if (isReceipt) items.push({ key, svc, name: label, date: m.date, amount: money.amount, currency: money.currency, src: 'email', srcLabel: m.account });
+    else if (isOffer && svc) offers.push({ id: key + ':' + m.date, key, serviceId: svc.id, name: label, title: m.subject, text: m.snippet || '', date: m.date });
+  }
+  return { items, events, offers };
+}
+
+// ---------- merge ----------
+// Fold newly found subscriptions into the saved ones, keeping the user's own edits and decisions.
+export function mergeSubs(saved, found, today) {
+  const out = saved.map(s => ({ ...s, payments: [...(s.payments || [])] })), byId = new Map(out.map(s => [s.id, s]));
+  for (const f of found) {
+    const s = byId.get(f.id);
+    if (!s) { out.push(f); byId.set(f.id, f); continue; }
+    const all = dedupe([...s.payments, ...f.payments].map(p => ({ date: p.d, amount: p.a, src: p.src })).sort((a, b) => a.date < b.date ? -1 : 1));
+    s.payments = all.map(p => ({ d: p.date, a: p.amount, src: p.src }));
+    s.sources = [...new Set([...(s.sources || []), ...(f.sources || [])])];
+    if (!s.card && f.card) s.card = f.card;
+    const last = all[all.length - 1];
+    if (last) { s.since = all[0].date < (s.since || '9999') ? all[0].date : s.since; if (s.cancelDate && last.date > s.cancelDate) { s.chargedAfterCancel = last.date; s.status = 'active'; delete s.cancelDate; } }
+    if (!s.locked && last) { s.price = last.amount; s.cycle = f.cycle; s.nextBill = nextBillAfter(last.date, s.cycle, today); if (s.status === 'trial' && last.amount > 0) s.status = 'active'; if (s.status === 'cancelled' && f.status === 'active' && !s.userCancelled) s.status = 'active'; }
+  }
+  return out;
+}
+
+export function applyEvents(subs, events, today) {
+  const byId = new Map(subs.map(s => [s.id, s]));
+  for (const e of [...events].sort((a, b) => a.date < b.date ? -1 : 1)) {
+    let s = byId.get(e.key);
+    if (e.type === 'trial' && !s && diffDays(e.date, today) <= 35) { s = { id: e.key, serviceId: e.svc ? e.svc.id : null, name: e.name, price: e.money ? e.money.amount : 0, currency: e.money ? e.money.currency : 'USD', cycle: 'monthly', since: e.date, payments: [], nextBill: nextBillAfter(e.date, 'monthly', today), status: 'trial', conf: 'likely', card: '', sources: [] }; subs.push(s); byId.set(s.id, s); continue; }
+    if (!s) continue;
+    const lastPay = s.payments.length ? s.payments[s.payments.length - 1].d : '';
+    if (e.type === 'cancel' && e.date >= lastPay && s.status !== 'cancelled') { s.status = 'cancel_pending'; s.cancelDate = e.date; }
+    if (e.type === 'price') s.priceNotice = { date: e.date, text: e.text };
+  }
+  return subs;
+}
+
+// Keep dates and statuses current: roll next bill forward, confirm cancellations once a bill date passes unpaid.
+// lastData is the day card or email data was last read: a cancellation is only confirmed by data from after the bill date.
+export function refresh(subs, today, lastData = today) {
+  for (const s of subs) {
+    if (s.status === 'cancel_pending' && s.nextBill && diffDays(s.nextBill, lastData) > 5) { const paidAfter = (s.payments || []).some(p => p.d > s.cancelDate); s.status = paidAfter ? 'active' : 'cancelled'; if (!paidAfter) s.confirmedCancelled = today; }
+    if (s.status === 'trial' && s.nextBill && s.nextBill < today) { s.status = 'active'; s.conf = 'likely'; }
+    if (s.status !== 'cancelled' && s.status !== 'cancel_pending' && s.nextBill && s.nextBill < today) s.nextBill = nextBillAfter(s.nextBill, s.cycle, today);
+  }
+  return subs;
+}
+
+export function priceChange(s) {
+  const p = s.payments || []; if (p.length < 2) return null; const cur = p[p.length - 1].a;
+  for (let i = p.length - 2; i >= 0; i--) if (Math.abs(p[i].a - cur) > 0.005) return { from: p[i].a, to: cur, date: p[i + 1].d };
+  return null;
+}
+export const paidTotal = s => (s.payments || []).reduce((t, p) => t + p.a, 0);

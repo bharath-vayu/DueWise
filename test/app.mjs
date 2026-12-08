@@ -1,0 +1,150 @@
+// End-to-end check of the Duewise app in a real browser, at phone and desktop sizes.
+// Run from the repo root with a static server on port 8099:  python3 -m http.server 8099 &  node test/app.mjs
+// Google sign-in, the Gmail API, the rates service and Face ID are stood in for by local fakes.
+import assert from 'node:assert/strict';
+import { readFileSync, mkdirSync } from 'node:fs';
+import { chromium } from '/opt/npm-tools/node_modules/playwright/index.mjs';
+
+const URL0 = 'http://localhost:8099/', SHOTS = process.env.SHOTS || '';
+if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+const page = await ctx.newPage();
+const errors = []; page.on('pageerror', e => errors.push(String(e))); page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|net::ERR/.test(m.text())) errors.push(m.text()); });
+let n = 0; const ok = async (name, fn) => { await fn(); n++; console.log('ok  ' + name); };
+const shot = async name => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` }); };
+const text = sel => page.locator(sel).first().innerText();
+
+// ---- fakes for everything outside this machine ----
+const icon = readFileSync(new URL('../icon-192.png', import.meta.url));
+await ctx.route(/fonts\.(googleapis|gstatic)\.com/, r => r.abort());
+await ctx.route(/google\.com\/s2\/favicons/, r => /netflix|spotify/.test(r.request().url()) ? r.fulfill({ contentType: 'image/png', body: icon }) : r.abort());
+await ctx.route(/open\.er-api\.com/, r => r.fulfill({ json: { rates: { INR: 90 } } }));
+await ctx.route(/accounts\.google\.com\/o\/oauth2/, r => { const u = new URL(r.request().url()), q = u.searchParams;
+  assert.equal(q.get('response_type'), 'token'); assert.equal(q.get('scope'), 'https://www.googleapis.com/auth/gmail.readonly'); assert.equal(q.get('redirect_uri'), URL0);
+  r.fulfill({ status: 302, headers: { location: q.get('redirect_uri') + '#access_token=fake-token&token_type=Bearer&expires_in=3599&state=' + q.get('state') } }); });
+const day = k => Date.now() - k * 86400000, b64 = s => Buffer.from(s).toString('base64url');
+const MAIL = {
+  h1: { from: 'Hulu <no-reply@hulumail.hulu.com>', subject: 'Your Hulu receipt', snippet: 'Thanks for your payment of $9.99', at: day(65) },
+  h2: { from: 'Hulu <no-reply@hulumail.hulu.com>', subject: 'Your Hulu receipt', snippet: 'Thanks for your payment of $9.99', at: day(35) },
+  h3: { from: 'Hulu <no-reply@hulumail.hulu.com>', subject: 'Your Hulu receipt', snippet: 'Thanks for your payment of $9.99', at: day(5) },
+  z1: { from: 'ZEE5 <billing@zee5.com>', subject: 'Payment receipt', snippet: 'Your payment is complete. View details below.', body: '<html><style>p{color:red}</style><p>Plan: Premium</p><p>Total paid: &#8377;149.00</p></html>', at: day(40) },
+  z2: { from: 'ZEE5 <billing@zee5.com>', subject: 'Payment receipt', snippet: 'Your payment is complete. View details below.', body: '<html><p>Plan: Premium</p><p>Total paid: &#8377;149.00</p></html>', at: day(10) },
+  o1: { from: 'Spotify <no-reply@spotify.com>', subject: 'Save 50% off Premium Duo', snippet: 'A limited-time offer for you <script>alert(1)</script>', at: day(2) },
+  c1: { from: 'YouTube <no-reply@youtube.com>', subject: 'Your YouTube Premium membership has been cancelled', snippet: 'We are sorry to see you go', at: day(0) },
+  x1: { from: 'Mom <mom@example.org>', subject: 'lunch', snippet: 'I paid $30 for lunch', at: day(3) }
+};
+let gmailCalls = 0;
+await ctx.route(/gmail\.googleapis\.com/, r => { gmailCalls++; const u = new URL(r.request().url());
+  assert.equal(r.request().headers().authorization, 'Bearer fake-token');
+  if (u.pathname.endsWith('/profile')) return r.fulfill({ json: { emailAddress: 'bharath.test@gmail.com' } });
+  if (u.pathname.endsWith('/messages')) return r.fulfill({ json: { messages: Object.keys(MAIL).map(id => ({ id })) } });
+  const m = MAIL[u.pathname.split('/').pop()], full = u.searchParams.get('format') === 'full';
+  r.fulfill({ json: { snippet: m.snippet, internalDate: String(m.at), payload: { headers: [{ name: 'From', value: m.from }, { name: 'Subject', value: m.subject }], ...(full && m.body ? { mimeType: 'text/html', body: { data: b64(m.body) } } : {}) } } }); });
+const cdp = await ctx.newCDPSession(page); await cdp.send('WebAuthn.enable');
+const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+
+await ok('first open shows sign-up, wrong passcodes are refused', async () => {
+  await page.goto(URL0); await page.waitForSelector('.gate'); await shot('01-welcome');
+  await page.click('[data-act=create]'); await page.fill('[name=name]', 'Bharath'); await page.fill('[name=pin]', '1234'); await page.fill('[name=pin2]', '9999'); await page.click('button[type=submit]');
+  assert.match(await text('.err'), /do not match/);
+  await page.fill('[name=name]', 'Bharath'); await page.fill('[name=pin]', '1234'); await page.fill('[name=pin2]', '1234'); await page.click('button[type=submit]');
+});
+await ok('Face ID is offered and can be turned on', async () => {
+  await page.waitForSelector('.sheet [data-act=faceOn]'); await page.click('.sheet [data-act=faceOn]');
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('subs.v1')).lock.credId.length > 10);
+  assert.match(await text('#toast'), /Face ID is on/);
+});
+await ok('empty home offers the three ways in, sample data fills it', async () => {
+  assert.match(await text('.empty'), /Scan Gmail[\s\S]*Import a card[\s\S]*Add one by hand/); await shot('02-empty');
+  await page.click('[data-act=sample]'); await page.waitForSelector('.rows .row');
+  await page.waitForFunction(() => document.querySelector('[data-total]').textContent === '≈ $181.86');
+  assert.match(await text('.gauge-mid small'), /9 subscriptions/); assert.match(await text('.limit-tag'), /61% of your \$300 limit/);
+  const cur = await page.locator('.cur').allInnerTexts(); assert.match(cur[0], /US dollars \(8\)[\s\S]*\$178\.54/); assert.match(cur[1], /Indian rupees \(1\)[\s\S]*₹299[\s\S]*≈ \$3\.32/);
+  const rows = await page.locator('.rows .row').allInnerTexts();
+  assert.match(rows[0], /Spotify[\s\S]*Bills today/); assert.match(rows[1], /YouTube Premium[\s\S]*Due in 2 days/); assert.match(rows[2], /Netflix[\s\S]*New offer · 3 months at \$9\.99/);
+  assert.ok(await page.locator('.rows .row.today').count() === 1); assert.match(rows.join('|'), /JioHotstar[\s\S]*₹299[\s\S]*INR \/ month · ≈ \$3\.32/); assert.match(rows.join('|'), /Amazon Prime[\s\S]*USD \/ year · \$11\.58 a month/);
+  await page.waitForSelector('.row .tile.has img'); assert.equal(await page.locator('.row .tile.has').count(), 2, 'real icons show where they load, letters where they do not');
+  await shot('03-home');
+});
+await ok('tapping a subscription shows its detail', async () => {
+  await page.click('.row:has-text("Netflix")'); await page.waitForSelector('.detail');
+  const d = await text('.detail');
+  for (const re of [/Netflix/, /\$17\.99/, /Due in 4 days/, /New offer found/, /Paid so far[\s\S]*\$259\.84[\s\S]*16 payments/, /Next 12 months[\s\S]*\$215\.88/, /Up \$2\.00 in/, /Card ending 4821/, /Last payment/, /Cancel in Netflix app/]) assert.match(d, re);
+  await shot('04-detail');
+});
+await ok('cancel opens the service and tracks waiting for bank', async () => {
+  await page.click('[data-sheet=cancel]'); assert.equal(await page.locator('.sheet a.btn').getAttribute('href'), 'https://www.netflix.com/account');
+  await page.click('[data-act=cancelled]'); assert.match(await text('.detail'), /Waiting for bank[\s\S]*Cancelled, waiting for bank/);
+  await page.click('.back'); await page.waitForSelector('.rows');
+  await page.waitForFunction(() => document.querySelector('[data-total]').textContent === '≈ $163.87');
+  await page.click('.row:has-text("Netflix")'); await page.click('[data-act=reactivate]'); assert.match(await text('.pill'), /Active/); await page.click('.back');
+});
+await ok('limit setting drives the ring text and color', async () => {
+  await page.click('.limit-tag'); await page.waitForSelector('.limit');
+  for (let k = 0; k < 10; k++) await page.click('[data-act=limit][data-d="-10"]');
+  assert.match(await text('.track-l'), /\$181\.86 · 91%/); await shot('06-settings');
+  await page.fill('[data-change=limit]', '150'); await page.locator('[data-change=limit]').blur(); await page.click('.back');
+  assert.match(await text('.limit-tag'), /Over your \$150 limit by \$31\.86/);
+  assert.equal(await page.locator('.limit-tag').evaluate(e => getComputedStyle(e).color), 'rgb(255, 90, 95)'); await shot('07-over-limit');
+  await page.click('.limit-tag'); await page.fill('[data-change=limit]', '300'); await page.locator('[data-change=limit]').blur(); await page.click('.back');
+});
+await ok('a card statement adds what email missed', async () => {
+  let csv = 'Transaction Date,Description,Amount\n'; const d = k => { const x = new Date(day(k)); return `${x.getMonth() + 1}/${x.getDate()}/${x.getFullYear()}`; };
+  for (const k of [100, 70, 40, 10]) csv += `${d(k)},CITY GYM MEMBERSHIP 0042,-29.00\n${d(k + 3)},"TRADER JOE'S #552",-${(50 + k).toFixed(2)}\n${d(k - 2)},ADOBE *CREATIVE CLOUD,-22.99\n`;
+  await page.click('.nav .plus'); await page.click('.sheet [data-sheet=import]');
+  await page.setInputFiles('[name=file]', { name: 'statement.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) }); await page.fill('[name=label]', 'Card ending 9001'); await page.click('.sheet button[type=submit]');
+  await page.waitForSelector('.acct'); assert.match(await text('#toast'), /Read 12 charges: 2 new subscriptions found/);
+  const card = await text('.acct:has-text("9001")'); assert.match(card, /2 subscriptions[\s\S]*\$51\.99[\s\S]*City Gym Membership[\s\S]*\$29\.00[\s\S]*Adobe[\s\S]*\$22\.99/); assert.doesNotMatch(card, /Trader/);
+  await page.click('.acct-h:has-text("4821")'); assert.match(await text('.acct:has-text("4821")'), /8 subscriptions[\s\S]*Claude[\s\S]*\$100\.00/); await shot('08-accounts');
+});
+await ok('Gmail scan: sign-in round trip, receipts, body totals, offers, cancellations', async () => {
+  await page.click('.pad > [data-act=scan]'); await page.waitForSelector('.sheet [name=clientId]'); await shot('09-gmail-setup');
+  await page.fill('[name=clientId]', 'nope'); await page.click('.sheet button[type=submit]'); assert.match(await text('.sheet .err'), /does not look like/);
+  await page.fill('[name=clientId]', '1234567890-abc.apps.googleusercontent.com'); await page.click('.sheet button[type=submit]');
+  await page.waitForFunction(() => /new subscriptions? found/.test((document.getElementById('toast') || {}).textContent || ''), null, { timeout: 15000 });
+  assert.match(await text('#toast'), /bharath\.test@gmail\.com: read 8 emails, 2 new subscriptions found/); assert.equal(page.url(), URL0 + '#/accounts');
+  assert.match(await text('.inbox'), /bharath\.test@gmail\.com[\s\S]*2 subscriptions found/);
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('subs.v1'))), by = id => saved.subs.find(s => s.id === id);
+  assert.equal(by('hulu').price, 9.99); assert.equal(by('hulu').cycle, 'monthly'); assert.equal(by('zee5').currency, 'INR'); assert.equal(by('zee5').price, 149, 'amount read from the email body');
+  assert.equal(by('youtube').status, 'cancel_pending'); assert.ok(!saved.subs.some(s => s.id.includes('example')));
+  assert.ok(!JSON.stringify(saved).includes('fake-token'), 'the Google token is never stored');
+  await page.click('.nav a[href="#/offers"]'); await page.waitForSelector('.main .box.offer'); const o = await text('.main'); assert.match(o, /Save 50% off Premium Duo/); assert.match(o, /<script>alert\(1\)<\/script>/, 'email text is shown as text, not run');
+  assert.equal(await page.locator('.main script').count(), 0); await shot('10-offers');
+});
+await ok('upcoming bills', async () => {
+  await page.click('.nav a[href="#/upcoming"]'); await page.waitForSelector('.track'); const u = await text('.main'); assert.match(u, /Upcoming bills[\s\S]*Still to pay in dollars[\s\S]*Still to pay in rupees/); assert.match(u, /Today[\s\S]*Spotify[\s\S]*Bills today/);
+  await shot('11-upcoming'); await page.click('[data-act=month][data-d="1"]'); assert.match(await text('.main'), /To pay in dollars/);
+});
+await ok('add by hand, edit, remove', async () => {
+  await page.click('.nav .plus'); await page.click('.sheet [data-sheet=sub]'); await page.fill('[name=name]', 'Gym <b>locker</b>'); await page.fill('[name=price]', '5'); await page.click('.sheet button[type=submit]');
+  await page.waitForSelector('.detail'); assert.match(await text('.hero-t h1'), /Gym <b>locker<\/b>/); assert.match(await text('.detail'), /Added by hand/);
+  await page.click('.detail [data-sheet=sub]'); await page.fill('[name=price]', '6.5'); await page.click('.sheet button[type=submit]'); assert.match(await text('.hero-t .price'), /\$6\.50/);
+  await page.click('.detail [data-sheet=sub]'); await page.click('[data-act=askRemove]'); await page.click('[data-act=remove]'); await page.waitForSelector('.rows'); assert.doesNotMatch(await text('.rows'), /locker/);
+});
+await ok('lock: Face ID on open, passcode fallback, switch off in settings', async () => {
+  await page.reload(); await page.waitForSelector('.rows', { timeout: 8000 });   // the fake Face ID says yes
+  await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: false });
+  await page.reload(); await page.waitForSelector('.lock-ic'); assert.equal(await page.locator('.rows').count(), 0, 'nothing shows behind the lock'); await shot('12-lock');
+  await page.click('[data-act=pinMode]'); await page.fill('[name=pin]', '0000'); await page.click('button[type=submit]'); assert.match(await text('.err'), /Wrong passcode/);
+  await page.fill('[name=pin]', '1234'); await page.click('button[type=submit]'); await page.waitForSelector('.rows');
+  await page.click('.top a[aria-label=Settings]'); await page.click('[data-act=lockToggle]'); await page.reload(); await page.waitForSelector('.limit');
+  assert.equal(await page.locator('.lock-ic').count(), 0, 'with the switch off it opens straight in');
+});
+await ok('light theme, backup round trip', async () => {
+  await page.click('[data-act=theme]'); assert.equal(await page.evaluate(() => document.documentElement.className), 'light');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-act=export]')]); const file = await dl.path(), json = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(json.app, 'subscriptions'); assert.equal(json.data.lock.pinHash, '', 'the passcode is not written into the backup');
+  await page.click('.back'); await shot('13-home-light');
+});
+await ok('desktop: rail, list and detail side by side', async () => {
+  await page.setViewportSize({ width: 1280, height: 900 }); await page.click('[data-act=theme]'); await page.click('.row:has-text("Netflix")');
+  await page.waitForSelector('.side .detail'); assert.ok(await page.locator('.main .rows').isVisible()); assert.match(await text('.side'), /Netflix[\s\S]*Paid so far/);
+  const nav = await page.locator('.nav').boundingBox(), main = await page.locator('.main').boundingBox(), side = await page.locator('.side').boundingBox();
+  assert.ok(nav.x < main.x && main.x + main.width <= side.x, 'three columns'); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
+  await shot('14-desktop'); await page.setViewportSize({ width: 820, height: 1180 }); await page.goto(URL0 + '#/'); await page.waitForSelector('.rows'); await shot('15-ipad');
+  for (const w of [320, 390]) { await page.setViewportSize({ width: w, height: 800 }); for (const h of ['#/', '#/offers', '#/upcoming', '#/accounts', '#/settings']) { await page.goto(URL0 + h); await page.waitForSelector('.main'); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no sideways scroll at ${w} on ${h}`); } }
+});
+assert.deepEqual(errors, [], 'no script errors');
+await browser.close();
+console.log(`\n${n} checks passed`);

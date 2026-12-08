@@ -1,0 +1,124 @@
+// App data. Everything is kept in this browser's storage on this device; nothing is sent to a server.
+import { service } from './catalog.js';
+import * as D from './detect.js';
+
+const KEY = 'subs.v1';
+const blank = () => ({
+  v: 1, profile: null, lock: { on: false, credId: '', pinHash: '', pinSalt: '' },
+  settings: { theme: 'dark', limit: 300, alert70: true, alertOver: true, rate: 90, rateDate: '', rateAuto: true, clientId: '' },
+  subs: [], offers: [], ledger: [], ignored: [], emails: [], cards: [], lastData: ''
+});
+
+export let state = blank();
+export const today = () => D.iso(new Date());
+
+export function load() {
+  try { const raw = localStorage.getItem(KEY); if (raw) { const s = JSON.parse(raw), b = blank(); state = { ...b, ...s, lock: { ...b.lock, ...s.lock }, settings: { ...b.settings, ...s.settings } }; } } catch (e) { state = blank(); }
+  D.refresh(state.subs, today(), state.lastData || '1970-01-01');
+  return state;
+}
+export function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); return true; } catch (e) { return false; } }
+export function wipe() { try { localStorage.removeItem(KEY); } catch (e) {} state = blank(); }
+
+// ---------- money ----------
+export const toUsd = (amount, currency) => currency === 'INR' ? amount / (state.settings.rate || 90) : amount;
+export const live = s => s.status === 'active';
+export function totals() {
+  let usd = 0, inr = 0, nUsd = 0, nInr = 0; const r2 = n => Math.round(n * 100) / 100;
+  for (const s of state.subs) { if (s.status === 'cancelled') continue; if (s.currency === 'INR') nInr++; else nUsd++; if (!live(s)) continue; const m = s.price * D.CYCLES[s.cycle].perMonth; if (s.currency === 'INR') inr += m; else usd += m; }
+  // The total is the sum of the two figures as shown, so the three numbers on screen always add up.
+  return { usd: r2(usd), inr: r2(inr), nUsd, nInr, all: r2(r2(usd) + r2(toUsd(inr, 'INR'))), count: nUsd + nInr };
+}
+
+export async function updateRate() {
+  if (!state.settings.rateAuto || state.settings.rateDate === today()) return false;
+  for (const [url, pick] of [['https://open.er-api.com/v6/latest/USD', j => j.rates && j.rates.INR], ['https://api.frankfurter.dev/v1/latest?base=USD&symbols=INR', j => j.rates && j.rates.INR]]) {
+    try { const r = await fetch(url); if (!r.ok) continue; const v = pick(await r.json()); if (v > 20 && v < 500) { state.settings.rate = Math.round(v * 100) / 100; state.settings.rateDate = today(); save(); return true; } } catch (e) {}
+  }
+  return false;
+}
+
+// ---------- reading new data in ----------
+// Take charges found in a statement or an inbox, work out what repeats, and fold it into what is already known.
+export function ingest({ items = [], events = [], offers = [] }) {
+  const t = today(), before = new Set(state.subs.map(s => s.id));
+  const known = state.subs.flatMap(s => (s.payments || []).map(p => ({ key: s.id, svc: service(s.serviceId), name: s.name, date: p.d, amount: p.a, currency: s.currency, src: p.src, card: s.card })));
+  const seen = new Set(), all = [];
+  for (const it of [...known, ...state.ledger.map(l => ({ ...l, svc: service(l.serviceId) })), ...items]) { const k = it.key + '|' + it.date + '|' + it.amount.toFixed(2); if (seen.has(k) || state.ignored.includes(it.key)) continue; seen.add(k); all.push(it); }
+  const found = D.buildSubs(all, t);
+  state.subs = D.applyEvents(D.mergeSubs(state.subs, found, t), events.filter(e => !state.ignored.includes(e.key)), t);
+  state.lastData = t;
+  D.refresh(state.subs, t, t);
+  const ids = new Set(state.subs.map(s => s.id)), cut = D.addDays(t, -420);
+  state.ledger = all.filter(i => !ids.has(i.key) && i.date >= cut).slice(-4000).map(i => ({ key: i.key, serviceId: i.svc ? i.svc.id : null, name: i.name, date: i.date, amount: i.amount, currency: i.currency, src: i.src, srcLabel: i.srcLabel || '', card: i.card || '' }));
+  const have = new Set(state.offers.map(o => o.id)), old = D.addDays(t, -45);
+  state.offers = [...state.offers, ...offers.filter(o => !have.has(o.id))].filter(o => o.date >= old).sort((a, b) => a.date < b.date ? 1 : -1).slice(0, 60);
+  save();
+  return { added: state.subs.filter(s => !before.has(s.id)).length, total: state.subs.length };
+}
+
+export function importStatement(text, label, currency) {
+  const { txns, error } = D.statementToTxns(text, currency);
+  if (error) return { error };
+  if (!txns.length) return { error: 'No charges were found in this file.' };
+  const res = ingest({ items: D.txnsToItems(txns, { currency, card: label }) });
+  let card = state.cards.find(c => c.label === label);
+  if (!card) state.cards.push(card = { label, currency });
+  card.lastImport = today(); card.rows = txns.length; save();
+  return { ...res, rows: txns.length };
+}
+
+export function activeOffers() { const old = D.addDays(today(), -30); return state.offers.filter(o => !o.dismissed && o.date >= old); }
+export const offerFor = s => s.serviceId ? activeOffers().find(o => o.serviceId === s.serviceId) : null;
+
+// Bills that fall between today and `days` from now, soonest first.
+export function upcoming(days) {
+  const t = today(), end = D.addDays(t, days), out = [];
+  for (const s of state.subs) {
+    if (s.status === 'cancelled' || s.status === 'cancel_pending' || !s.nextBill) continue;
+    let d = s.nextBill, guard = 0;
+    while (d <= end && guard++ < 80) { if (d >= t) out.push({ sub: s, date: d, days: D.diffDays(t, d) }); d = D.stepCycle(d, s.cycle); }
+  }
+  return out.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+}
+
+export function removeSub(id, forget) { state.subs = state.subs.filter(s => s.id !== id); if (forget && !state.ignored.includes(id)) state.ignored.push(id); state.ledger = state.ledger.filter(l => l.key !== id); save(); }
+
+// ---------- sample data ----------
+export function loadSample() {
+  const t = today();
+  const mk = (id, name, price, currency, cycle, inDays, months, card, extra = {}) => {
+    const next = D.addDays(t, inDays), pays = [];
+    for (let k = months; k >= 1; k--) pays.push({ d: D.stepCycle(next, cycle, -k), a: extra.was && k > extra.wasUntil ? extra.was : price, src: 'card' });
+    return { id, serviceId: id, name, price, currency, cycle, since: pays.length ? pays[0].d : t, payments: pays, nextBill: next, status: 'active', conf: 'sure', card, sources: [card, 'sample inbox'], sample: true, ...(extra.set || {}) };
+  };
+  const usd = 'Card ending 4821', inr = 'Card ending 7730';
+  const subs = [
+    mk('spotify', 'Spotify', 11.99, 'USD', 'monthly', 0, 14, usd),
+    mk('youtube', 'YouTube Premium', 13.99, 'USD', 'monthly', 2, 9, usd),
+    mk('netflix', 'Netflix', 17.99, 'USD', 'monthly', 4, 16, usd, { was: 15.99, wasUntil: 2 }),
+    mk('icloud', 'iCloud+', 2.99, 'USD', 'monthly', 9, 20, usd),
+    mk('hotstar', 'JioHotstar', 299, 'INR', 'monthly', 12, 7, inr),
+    mk('claude', 'Claude', 100, 'USD', 'monthly', 16, 5, usd),
+    mk('chatgpt', 'ChatGPT Plus', 20, 'USD', 'monthly', 21, 11, usd),
+    mk('prime', 'Amazon Prime', 139, 'USD', 'yearly', 96, 2, usd),
+    { id: 'audible', serviceId: 'audible', name: 'Audible', price: 14.95, currency: 'USD', cycle: 'monthly', since: D.addDays(t, -24), payments: [], nextBill: D.addDays(t, 6), status: 'trial', conf: 'sure', card: usd, sources: ['sample inbox'], sample: true }
+  ];
+  state.subs = [...state.subs.filter(s => !subs.some(x => x.id === s.id)), ...subs];
+  state.offers = [...state.offers.filter(o => !o.sample),
+    { id: 'netflix:sample', key: 'netflix', serviceId: 'netflix', name: 'Netflix', title: '3 months at $9.99', text: 'A limited-time price for members who switch to the plan with ads.', date: D.addDays(t, -1), sample: true },
+    { id: 'hotstar:sample', key: 'hotstar', serviceId: 'hotstar', name: 'JioHotstar', title: 'Yearly plan at ₹1,499', text: 'Pay once for the year instead of ₹299 every month.', date: D.addDays(t, -3), sample: true }];
+  for (const [label, currency] of [[usd, 'USD'], [inr, 'INR']]) if (!state.cards.some(c => c.label === label)) state.cards.push({ label, currency, sample: true });
+  save();
+}
+export function clearSample() { state.subs = state.subs.filter(s => !s.sample); state.offers = state.offers.filter(o => !o.sample); state.cards = state.cards.filter(c => !c.sample); save(); }
+export const hasSample = () => state.subs.some(s => s.sample);
+
+// ---------- backup ----------
+export function exportBackup() { const copy = JSON.parse(JSON.stringify(state)); copy.lock = { on: false, credId: '', pinHash: '', pinSalt: '' }; return JSON.stringify({ app: 'subscriptions', exported: today(), data: copy }, null, 1); }
+export function importBackup(text) {
+  let j; try { j = JSON.parse(text); } catch (e) { return 'That file is not a backup from this app.'; }
+  if (!j || j.app !== 'subscriptions' || !j.data || !Array.isArray(j.data.subs)) return 'That file is not a backup from this app.';
+  const b = blank(), lock = state.lock;
+  state = { ...b, ...j.data, lock, settings: { ...b.settings, ...j.data.settings } }; save(); return '';
+}

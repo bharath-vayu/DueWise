@@ -1,0 +1,75 @@
+// Read-only Gmail scan, run entirely in the browser.
+// Sign-in is a redirect to Google and back. The access token is held in memory for the scan and never stored.
+import { CATALOG } from './catalog.js';
+import { iso } from './detect.js';
+
+const SCOPE = 'https://www.googleapis.com/auth/gmail.readonly', API = 'https://gmail.googleapis.com/gmail/v1/users/me/';
+export const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/, '');
+
+// Leave for Google's consent page. The page reloads when Google sends the person back.
+export function startAuth(clientId, hint) {
+  const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  sessionStorage.setItem('subs.oauth', nonce);
+  const p = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri(), response_type: 'token', scope: SCOPE, state: nonce, include_granted_scopes: 'true' });
+  if (hint) p.set('login_hint', hint); else p.set('prompt', 'select_account');
+  location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + p);
+}
+
+// Called on every load. If Google just sent the person back, return { token } or { error }; otherwise null.
+export function finishAuth() {
+  const h = location.hash;
+  if (!/^#(access_token|error|state)=/.test(h)) return null;
+  const p = new URLSearchParams(h.slice(1)), nonce = sessionStorage.getItem('subs.oauth');
+  sessionStorage.removeItem('subs.oauth');
+  history.replaceState(null, '', location.pathname + location.search + '#/accounts');
+  if (p.get('error')) return { error: p.get('error') === 'access_denied' ? 'Google sign-in was cancelled.' : 'Google sign-in failed: ' + p.get('error') };
+  if (!nonce || p.get('state') !== nonce) return { error: 'Google sign-in could not be checked. Try again.' };
+  return p.get('access_token') ? { token: p.get('access_token') } : { error: 'Google did not return access.' };
+}
+
+async function api(token, path) {
+  for (let attempt = 0; ; attempt++) {
+    const r = await fetch(API + path, { headers: { Authorization: 'Bearer ' + token } });
+    if (r.ok) return r.json();
+    if ((r.status === 429 || r.status === 403 || r.status >= 500) && attempt < 3) { await new Promise(res => setTimeout(res, 800 * (attempt + 1))); continue; }
+    if (r.status === 401) throw new Error('Google access expired. Scan again.');
+    if (r.status === 403) throw new Error('Gmail refused the request. Check that the Gmail API is enabled for your Google project.');
+    throw new Error('Gmail error ' + r.status);
+  }
+}
+async function pool(list, size, fn) { const out = new Array(list.length); let i = 0; await Promise.all(Array.from({ length: Math.min(size, list.length) }, async () => { while (i < list.length) { const k = i++; out[k] = await fn(list[k]).catch(() => null); } })); return out; }
+
+const decode = s => String(s || '').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n)).replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
+const header = (msg, name) => { const h = ((msg.payload && msg.payload.headers) || []).find(x => x.name.toLowerCase() === name); return h ? h.value : ''; };
+function bodyText(payload) {
+  const parts = []; (function walk(p) { if (!p) return; if (p.body && p.body.data && /^text\/(plain|html)/.test(p.mimeType || '')) parts.push(p); (p.parts || []).forEach(walk); })(payload);
+  const pick = parts.find(p => p.mimeType.startsWith('text/plain')) || parts[0]; if (!pick) return '';
+  let t = ''; try { t = new TextDecoder().decode(Uint8Array.from(atob(pick.body.data.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))); } catch (e) { return ''; }
+  if (pick.mimeType.startsWith('text/html')) t = t.replace(/<(style|script)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ');
+  return decode(t).replace(/\s+/g, ' ').slice(0, 8000);
+}
+
+const WORDS = ['receipt', 'invoice', 'subscription', 'renewal', 'renews', 'renewed', 'payment', 'membership', 'trial', 'billing', 'billed', 'charged', 'cancelled', 'canceled', 'price'];
+const MONEY = /[$₹]|\bRs\.?\s?\d|\bINR\b|\bUSD\b/i;
+
+// Scan one inbox. onProgress(done, total). Returns { email, messages } in the shape detect.readEmails expects.
+export async function scan(token, onProgress = () => {}) {
+  const email = (await api(token, 'profile')).emailAddress;
+  const senders = CATALOG.filter(s => !s.loose).map(s => s.domain).slice(0, 45).join(' OR ');
+  const queries = ['newer_than:400d -in:chats {' + WORDS.map(w => 'subject:' + w).join(' ') + '}', 'newer_than:45d from:(' + senders + ')'];
+  const ids = new Set();
+  for (const q of queries) {
+    let page = '';
+    for (let n = 0; n < 3; n++) { const r = await api(token, 'messages?maxResults=500&q=' + encodeURIComponent(q) + (page ? '&pageToken=' + page : '')); (r.messages || []).forEach(m => ids.add(m.id)); page = r.nextPageToken; if (!page) break; }
+  }
+  const list = [...ids].slice(0, 1500); let done = 0, full = 0;
+  const messages = (await pool(list, 6, async id => {
+    let msg = await api(token, 'messages/' + id + '?format=metadata&metadataHeaders=From&metadataHeaders=Subject');
+    const out = { from: header(msg, 'from'), subject: header(msg, 'subject'), snippet: decode(msg.snippet), date: iso(new Date(+msg.internalDate)), account: email };
+    // A receipt whose preview shows no amount: open the message itself to find the total.
+    if (!MONEY.test(out.subject + ' ' + out.snippet) && /receipt|invoice|payment|renew|billed|charged|order/i.test(out.subject) && full < 250) { full++; msg = await api(token, 'messages/' + id + '?format=full'); out.body = bodyText(msg.payload); }
+    onProgress(++done, list.length);
+    return out;
+  })).filter(Boolean);
+  return { email, messages };
+}
